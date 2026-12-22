@@ -32,6 +32,10 @@ AGENTS.md
 .DS_Store
 Thumbs.db
 
+# Local-only material: comparison for the X post and debug launcher
+/confronto/
+/start-debug.mjs
+
 # Internal extraction plans and historical machine-specific reports.
 # Keep locally; public setup and verification are documented separately.
 /docs/analisi-estrazione-cortex.md
@@ -41,3 +45,7 @@ Thumbs.db
 /docs/review-fixes.md
 /docs/positioning.md
 /docs/release-review.md
+/docs/live-validation-*.md
+/docs/optimization-journal.md
+/docs/performance-*.md
+/docs/agent-efficiency-study-*.md

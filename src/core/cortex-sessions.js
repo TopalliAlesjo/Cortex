@@ -40,7 +40,8 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
   const settings={...sessionLimits,...limits};
   const now=settings.now??Date.now, maxSessions=settings.maxSessions??4, ttlMs=settings.ttlMs??10*60*1000;
   if(typeof now!=='function' || !Number.isInteger(maxSessions) || maxSessions<1 || !Number.isFinite(ttlMs) || ttlMs<=0)throw fail('Limiti delle sessioni non validi.');
-  let hostSession=null, queue=Promise.resolve(), closePromise=null, closeWasIdle=false;
+  let hostSession=null, barrier=Promise.resolve(), closePromise=null, closeWasIdle=false;
+  const lanes=new Map();
   const sessions=new Map();
   const defaultEngine=createEngine({...engineOptions,getSession:async launchConfig=>{
     const session=await engineOptions.getSession(launchConfig);
@@ -58,13 +59,20 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
     return definition;
   });
   const definitionByName=new Map(definitions.map(definition=>[definition.name,definition]));
-  const enqueue=fn=>{
-    const next=queue.then(fn);queue=next.catch(()=>{});return next;
+  // Isolated sessions have their own context, proxy and engine: only calls of the
+  // same session wait for each other. Calls without an ID share the root lane.
+  const enqueue=(key,fn)=>{
+    const next=(lanes.get(key)??barrier).then(fn),tail=next.catch(()=>{}).then(()=>{if(lanes.get(key)===tail)lanes.delete(key);});
+    lanes.set(key,tail);return next;
+  };
+  const exclusive=fn=>{
+    const next=Promise.all([barrier,...lanes.values()]).then(fn);
+    lanes.clear();barrier=next.catch(()=>{});return next;
   };
   const hostBrowser=()=>hostSession?.browser || hostSession?.context?.browser?.();
 
-  function assertAvailable(record) {
-    if(record.closed || !connected(record.browser) || record.context?.isClosed?.())throw sessionFailure();
+  function assertAvailable(record,allowUninitialized=false) {
+    if(record.closed || !connected(record.browser)&&!allowUninitialized || record.context?.isClosed?.())throw sessionFailure();
   }
 
   function selectChildPage(record,target,page) {
@@ -86,32 +94,44 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
   }
 
   async function childSession(record,launchConfig) {
-    assertAvailable(record);
+    assertAvailable(record,Boolean(engineOptions.features?.isolateScripts&&!record.backend&&!record.context));
+    let freshPage=false;
     if(!record.context) {
       // Never inherit the persistent root profile, cookies or its proxy policy.
-      record.context=await record.browser.newContext({proxy:launchConfig.proxy,serviceWorkers:'block'});
+      if(engineOptions.features?.isolateScripts) {
+        if(!engineOptions.createIsolatedSession)throw fail('Provider senza supporto browser dedicato.');
+        record.backend=await engineOptions.createIsolatedSession(launchConfig);record.browser=record.backend.browser;record.context=record.backend.context;
+      }else record.context=await record.browser.newContext({proxy:launchConfig.proxy,serviceWorkers:'block'});
       record.onContextClosed=()=>{record.closed=true;};
       record.onBrowserClosed=()=>{record.closed=true;};
       record.onPage=page=>limitChildPages(record,page);
       record.context.once('close',record.onContextClosed);
       record.context.on('page',record.onPage);
       record.browser.once('disconnected',record.onBrowserClosed);
-      record.page=await record.context.newPage();
+      record.page=record.backend?.page??await record.context.newPage();
+      freshPage=record.backend?record.backend.freshPage===true:true;
     }
     await Promise.all(record.pendingPageClosures);
     assertAvailable(record);
     if(!record.page || record.page.isClosed() || record.rejectedPages.has(record.page)) {
       const pages=record.context.pages().filter(page=>!page.isClosed() && !record.rejectedPages.has(page));
-      record.page=pages.at(-1) || await record.context.newPage();
+      record.page=pages.at(-1);
+      if(!record.page){record.page=await record.context.newPage();freshPage=true;}
     }
     assertAvailable(record);
-    return {browser:record.browser,context:record.context,page:record.page,cortexProxy:true,target:record.target};
+    return {browser:record.browser,context:record.context,page:record.page,cortexProxy:true,target:record.target,freshPage};
   }
 
-  async function dispose(record) {
+  // Two lanes can find the same expired session: close it once.
+  function dispose(record) {
+    return record.disposing??=disposeNow(record).finally(()=>{record.disposing=null;});
+  }
+
+  async function disposeNow(record) {
     record.closed=true;
     let failed=false;
     try {if(record.context)await record.context.close();}catch {failed=true;}
+    try {await record.backend?.close();}catch {failed=true;}
     try {await record.engine.close();}catch {failed=true;}
     if(failed)throw fail('Chiusura della sessione isolata non completata.');
     record.context?.off?.('close',record.onContextClosed);
@@ -122,6 +142,7 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
 
   async function expire(time) {
     for(const record of sessions.values()) {
+      if(record.busy)continue;
       if(record.closed || !connected(record.browser) || time-record.lastUsed>=ttlMs) {
         // A cleanup failure leaves a closed entry for the next cleanup attempt;
         // it never silently recreates a context or frees an occupied slot.
@@ -139,15 +160,17 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
     const projectPath=Object.hasOwn(args,'project_path')?args.project_path:undefined;
     const boundProjectKey=projectPath!==undefined?projectKey(projectPath):null;
     if(sessions.size>=maxSessions)throw fail(`Limite di ${maxSessions} sessioni isolate raggiunto; chiudere una sessione.`);
-    // prepare validates config/URL and initializes the host with the ROOT engine
-    // proxy. A child proxy must never become the browser launch proxy.
-    if(!connected(hostBrowser()))hostSession=await defaultEngine.prepare(args);
-    const browser=hostBrowser();
-    if(!connected(browser))throw sessionFailure('Browser non disponibile; aprire una nuova sessione.');
+    const dedicated=Boolean(engineOptions.features?.isolateScripts);
+    // Shared-browser children need the ROOT proxy. Dedicated children validate
+    // config/URL in their own engine before launch and never need a root browser.
+    if(!dedicated&&!connected(hostBrowser()))hostSession=await defaultEngine.prepare(args,{browserOnly:true});
+    const browser=dedicated?null:hostBrowser();
+    if(!dedicated&&!connected(browser))throw sessionFailure('Browser non disponibile; aprire una nuova sessione.');
     const id=randomUUID();
     const record={id,target:`cortex:${id}`,browser,context:null,page:null,closed:false,
-      projectPath,projectKey:boundProjectKey,lastUsed:now(),rejectedPages:new WeakSet(),pendingPageClosures:new Set()};
+      projectPath,projectKey:boundProjectKey,lastUsed:now(),rejectedPages:new WeakSet(),pendingPageClosures:new Set(),busy:true,disposing:null};
     record.engine=createEngine({...engineOptions,
+      terminateTarget:engineOptions.features?.isolateScripts?()=>record.backend?.terminate()??Promise.resolve(false):undefined,
       getSession:launchConfig=>childSession(record,launchConfig),
       selectPage:(target,page)=>selectChildPage(record,target,page)
     });
@@ -159,10 +182,11 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
     }
     catch(error) {response=result({ok:false,error:errorInfo(error)},true);}
     if(response?.isError || identified?.structuredContent?.ok===false) {
+      record.busy=false;
       try {await dispose(record);}catch {return withIdentity(response,id,true);}
       return response;
     }
-    record.lastUsed=now();
+    record.busy=false;record.lastUsed=now();
     return identified;
   }
 
@@ -171,7 +195,7 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
     try {
       const definition=definitionByName.get(name);
       if(!definition)throw fail('Tool Cortex non supportato.');
-      if(!args || typeof args!=='object' || Array.isArray(args))throw fail('Argomenti non validi.');
+      if(!args || typeof args!=='object' || Array.isArray(args))throw fail('Argomenti non validi: arguments; atteso object.');
       const extended=sessionKeys.some(key=>Object.hasOwn(args,key));
       if(extended) {
         try {validateCortexArguments(args,definition.inputSchema);}
@@ -181,6 +205,7 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
       }
       if(args.newSession && args.sessionId)throw fail('newSession e sessionId non possono essere usati insieme.');
       if(args.closeSession && !args.sessionId)throw fail('closeSession richiede sessionId.');
+      if(args.closeSession&&(args.diagnostics||args.target))throw fail('Chiudere la sessione separatamente dalla diagnosi.');
       const {sessionId,newSession,closeSession,...baseArgs}=args;
       // Invalid envelope combinations above cannot close expired sessions either.
       await expire(now());
@@ -194,9 +219,10 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
         await dispose(selected);
         return result({ok:true,sessionId,isolated:true,closed:true});
       }
-      selected.lastUsed=now();
-      const response=await selected.engine.call(name,boundArgs,options);
-      selected.lastUsed=now();
+      selected.lastUsed=now();selected.busy=true;
+      let response;
+      try {response=await selected.engine.call(name,boundArgs,options);}
+      finally {selected.busy=false;selected.lastUsed=now();}
       return !['cortex_peek','cortex_run'].includes(name)?withIdentity(response,sessionId):response;
     } catch(error) {
       const response=result({ok:false,error:errorInfo(error)},true);
@@ -210,11 +236,11 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
     suspend:()=>defaultEngine.suspend(),
     call(name,args={},options={}) {
       closePromise=null;
-      return enqueue(()=>invoke(name,args,options));
+      return enqueue(typeof args?.sessionId==='string'?args.sessionId:'',()=>invoke(name,args,options));
     },
     legacy(fn) {
       closePromise=null;
-      return enqueue(async()=>{
+      return exclusive(async()=>{
         await expire(now());
         await defaultEngine.suspend();
         return await fn();
@@ -223,7 +249,7 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
     close(options={}) {
       if(closePromise&&closeWasIdle===Boolean(options.idle))return closePromise;
       closeWasIdle=Boolean(options.idle);
-      closePromise=enqueue(async()=>{
+      closePromise=exclusive(async()=>{
         let failed=false;
         for(const record of sessions.values())try {await dispose(record);}catch {failed=true;}
         try {await defaultEngine.close(options);}catch {failed=true;}

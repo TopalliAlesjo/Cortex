@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createCortexRuntime } from '../src/index.js';
+import { createPlaywrightProvider } from '../src/browser/playwright-provider.js';
 const temp=await fs.mkdtemp(path.join(os.tmpdir(),'cortex-lifecycle-'));
 let mutations=0,marked;
 const fixture=http.createServer((req,res)=>{
@@ -13,11 +14,17 @@ const fixture=http.createServer((req,res)=>{
 });
 await new Promise(resolve=>fixture.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+fixture.address().port;
-const runtime=createCortexRuntime({config:{origins:[origin],artifacts:temp},idleTimeoutMs:0});
+const provider=createPlaywrightProvider(),getBrowserSession=provider.getBrowserSession.bind(provider);
+let browser;
+provider.getBrowserSession=async options=>{const session=await getBrowserSession(options);browser=session.browser;assert.equal(session.page,null);assert.equal(session.context,null);return session;};
+const runtime=createCortexRuntime({config:{origins:[origin],artifacts:temp},idleTimeoutMs:0,browserProvider:provider});
 const body=response=>{assert.equal(response.isError,undefined,JSON.stringify(response));return response.structuredContent;};
 try {
   const a=body(await runtime.call('cortex_open',{url:origin,newSession:true})).sessionId;
+  assert.equal(browser.contexts().length,1,'Only the requested isolated context is created');
+  assert.equal(await browser.contexts()[0].pages()[0].evaluate(()=>performance.getEntriesByType('navigation')[0].redirectCount),0);
   const b=body(await runtime.call('cortex_open',{url:origin,newSession:true})).sessionId;
+  assert.equal(browser.contexts().length,2,'No unused root context/page');
   const signal=new AbortController();
   const mutation=new Promise(resolve=>{marked=resolve;});
   const active=runtime.call('cortex_run',{sessionId:a,steps:[{op:'click',target:'role:button|Modifica'},{op:'expect_visible',target:'.never',timeout:30000},{op:'click',target:'role:button|Modifica'}]},{signal:signal.signal});

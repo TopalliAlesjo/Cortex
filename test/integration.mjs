@@ -18,10 +18,28 @@ await new Promise(resolve=>blocked.listen(0,'127.0.0.1',resolve));
 const denied=`http://127.0.0.1:${blocked.address().port}`;
 const fixture=http.createServer((req,res)=>{
   res.setHeader('Content-Type','text/html; charset=utf-8');
+  if(req.url==='/diagnostic-error'){res.writeHead(503);res.end('unavailable');return;}
+  if(req.url==='/review'){
+    res.end(`<main><table><tbody><tr><td>${'A'.repeat(175)} POSTCODE</td><td><button>Apri</button></td></tr>
+      <tr><td>Beta<span hidden>Ghost</span></td><td><button>Vai</button></td></tr></tbody></table>
+      <div id="wide">${'&#92;'.repeat(500)}</div><button id="mark" onclick="this.textContent='Changed'">Original</button></main>`);return;
+  }
+  if(req.url==='/diagnostics'){
+    res.end(`<!doctype html><main><input required><input disabled value="${secret}">
+      <button id="covered" disabled>Prova</button><button></button>
+      <div id="repeat"></div><div id="repeat"></div>
+      <div id="overlay" style="position:fixed;inset:0;background:white"></div>
+      <a href="#" id="retry" style="position:fixed;top:80px;z-index:2" onclick="this.textContent+='!';fetch('/diagnostic-error');return false">Test</a>
+      <script>for(let i=0;i<24;i++)console.warn('${secret}');
+      fetch('/diagnostic-error').then(()=>document.body.dataset.done='yes');</script></main>`);return;
+  }
   if(req.url==='/redirect') {res.writeHead(302,{Location:`${denied}/secret`});res.end();return;}
   if(req.url==='/redirect-chain') {res.writeHead(302,{Location:'/redirect'});res.end();return;}
   if(req.url==='/redirect-allowed') {res.writeHead(302,{Location:'/popup'});res.end();return;}
   if(req.url==='/rows') {res.end('<tr><td>Mario Rossi</td><td><button>Dettaglio</button></td></tr>');return;}
+  if(req.url==='/extract-total') {
+    res.end(`<main><button id="load-total" onclick="setTimeout(()=>document.querySelector('#total-grid tbody').innerHTML='<tr><td>Prima</td></tr><tr><td>Seconda</td></tr><tr hidden><td>Nascosta</td></tr>',180)">Carica</button><button id="total-effect" onclick="document.querySelector('#total-effect-count').textContent='1'">Azione</button><button id="total-busy" onclick="document.querySelector('#total-grid').setAttribute('aria-busy','true')">Blocca lettura</button><button id="total-unbusy" onclick="document.querySelector('#total-grid').setAttribute('aria-busy','false')">Sblocca lettura</button><p id="total-effect-count">0</p><table id="total-grid"><tbody><tr><td>Caricamento</td></tr></tbody></table><section class="total-group"><ul><li>Uno</li></ul></section><section class="total-group"><ul><li>Due</li></ul></section></main>`);return;
+  }
   if(req.url==='/delayed-rows'||req.url==='/delayed-empty') {setTimeout(()=>res.end(req.url==='/delayed-rows'?'<tr><td class="file">async.pdf</td></tr>':''),180);return;}
   if(req.url==='/frame-popup') {res.end('<main><label>Nel frame<input id="frame-name"></label><a target="_blank" href="/popup">Apri popup frame</a></main>');return;}
   if(req.url==='/projection-slow') {res.end('<main><button>Lettura lenta</button></main><script>const native=document.querySelectorAll.bind(document);document.querySelectorAll=(...args)=>{document.querySelectorAll=native;const end=performance.now()+180;while(performance.now()<end){}return native(...args)};</script>');return;}
@@ -46,6 +64,10 @@ const fixture=http.createServer((req,res)=>{
   if(req.url==='/row-actions') {
     const rows=['ATIS s.rl.','Altra societa'].map((company,index)=>`<tr ${index?'id="other-company"':''}><td>${company}</td><td>${['Visualizza','Modifica','Elimina','Documenti'].map((label,n)=>`<a style="display:inline-block;padding:4px" title="${label}" href="/row-${n}/${index}?token=${secret}#${secret}" onclick="event.preventDefault();document.getElementById('row-result').textContent='${label}'"><img width="24" height="24" alt="${label}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></a>`).join('')}</td></tr>`).join('');
     res.end(`<main><label>Societa<input id="row-search"></label><button id="row-filter" onclick="document.getElementById('search-count').value=Number(document.getElementById('search-count').value)+1;document.getElementById('other-company')?.remove()">Cerca societa</button><input id="search-count" value="0"><p id="row-result">Nessuna azione</p><table><tbody>${rows}</tbody></table><input type="password" value="${secret}"></main>`);return;
+  }
+  if(req.url==='/recovery-context') {
+    const rows=Array.from({length:20},(_,i)=>`<tr><td>Societa ${i}</td><td><button onclick="document.querySelector('#hit').textContent='${i}';document.querySelector('#clicks').textContent=Number(document.querySelector('#clicks').textContent)+1">Dettaglio</button></td></tr>`).join('');
+    res.end(`<main><button id="refresh" onclick="for(const s of document.querySelectorAll('#recovery-table tbody,#left,#right'))s.innerHTML=s.innerHTML">Rigenera</button><button id="rename" onclick="const b=document.querySelectorAll('#recovery-table tbody tr')[12].querySelector('button');b.textContent='Apri dettaglio';b.replaceWith(b.cloneNode(true))">Rinomina</button><button id="rename-sensitive" onclick="const b=document.querySelectorAll('#recovery-table tbody tr')[12].querySelector('button');b.textContent='Elimina';b.replaceWith(b.cloneNode(true))">Rinomina controllo</button><p id="hit">Nessuna</p><p id="clicks">0</p><table id="recovery-table"><tbody>${rows}</tbody></table><section id="left"><label>Filtro<input id="left-input"></label></section><section id="right"><label>Filtro<input id="right-input"></label></section></main>`);return;
   }
   if(req.url==='/enterprise') {
     const groups=[1,1,1,1,2,0,1];
@@ -158,12 +180,77 @@ try {
   assert.ok(!stderr.includes('Loading Playwright library'),'invalid URL launched browser');
   await call('cortex_run',{steps:Array.from({length:26},()=>({op:'click',target:'css:#name'}))},false);
   const invalid=await call('cortex_run',{steps:[{op:'fill',target:'label:Nome',value:'safe'},{op:'click'}]},false);assert.equal(invalid.failedAt,2);assert.equal(invalid.completed,0);
+  assert.equal(invalid.diagnosis,undefined);
+  const invalidTotal=await call('cortex_run',{steps:[{op:'fill',target:'#name',value:'must not execute',expectTotal:1}]},false);assert.equal(invalidTotal.phase,'validation');assert.equal(invalidTotal.completed,0);assert.match(invalidTotal.error.message,/expectTotal/);
   for(const value of ['', '   ']) {
     const emptyUrl=await call('cortex_run',{steps:[{op:'fill',target:'label:Nome',value:'must not execute'},{op:'expect_url',value}]},false);
     assert.equal(emptyUrl.phase,'validation');assert.equal(emptyUrl.failedAt,2);assert.equal(emptyUrl.completed,0);assert.match(emptyUrl.error.message,/URL atteso vuoto/);
   }
   assert.ok(!stderr.includes('Loading Playwright library'),'invalid URL assertions launched browser');
+  await call('cortex_debug',{preflight:true,diagnostics:'all'},false);
+  await call('cortex_debug',{diagnostics:'invalid'},false);
+  {
+    const {sessionId}=await call('cortex_open',{url:origin+'/review',newSession:true});
+    const peek=(args,ok=true)=>call('cortex_peek',{sessionId,...args},ok);
+    const run=(steps,ok=true)=>call('cortex_run',{sessionId,steps},ok);
+    for(const mode of ['grid','actions']){
+      const found=await peek({mode,query:'POSTCODE'}),hidden=await peek({mode,query:'Ghost'});
+      assert.equal(mode==='grid'?found.tables[0].matched.length:found.controls.length,1);
+      assert.equal(mode==='grid'?hidden.tables.length:hidden.controls.length,0);
+    }
+    const fields=Array.from({length:8},(_,i)=>({name:'column'+i,maxLength:500}));
+    const mark={op:'click',target:'#mark'},each={op:'each',target:'#wide',fields,steps:[{op:'click',target:'button',timeout:150}]};
+    assert.match((await peek({mode:'extract',items:'#wide',fields},false)).error.message,/Record oltre/);
+    const failed=await run([each,mark],false);
+    assert.equal(failed.completed,0);assert.match(failed.error.message,/Record oltre/);
+    const before=(await call('cortex_debug',{sessionId})).lastFailure;
+    await call('cortex_debug',{sessionId,target:'css:['},false);
+    assert.equal(before.tool,'cortex_run');assert.deepEqual((await call('cortex_debug',{sessionId})).lastFailure,before);
+    const reserved=[{name:'data'}];
+    assert.equal((await run([mark,{...each,fields:reserved}],false)).phase,'validation');
+    const read=await run([{op:'expect_text',target:'#mark',value:'Original',timeout:500},{op:'extract',target:'#mark',fields:reserved}]);
+    assert.equal(read.data[0].records[0].data,'Original');
+    await call('cortex_debug',{sessionId,closeSession:true});
+  }
+  {
+    const {sessionId}=await call('cortex_open',{url:origin+'/diagnostics',newSession:true});
+    await call('cortex_run',{sessionId,steps:[{op:'expect_count',target:'body[data-done=yes]',count:1}]});
+    const debug=args=>call('cortex_debug',{sessionId,...args});
+    const {diagnostics:d}=await debug({diagnostics:'all',target:'#covered'});
+    assert.ok(d.target.blockers.includes('centerCovered'));
+    assert.ok(d.target.blockers.includes('disabled'));
+    assert.equal(d.audit.layout.duplicateIds,1);
+    assert.equal(d.audit.forms.invalid,1);
+    assert.equal(d.audit.accessibility.buttonsWithoutName,1);
+    assert.equal(d.audit.accessibility.fieldsWithoutLabel,2);
+    assert.equal(typeof d.performance.domMs,'number');
+    assert.equal(d.events.recent.length,20);
+    assert.ok(d.events.dropped>0);
+    assert.ok(d.events.recent.some(e=>e.kind==='http'&&e.status===503));
+    assert.equal((await debug({target:'button'})).diagnostics.target.state,'ambiguous');
+    assert.equal((await debug({target:'#missing'})).diagnostics.target.state,'missing');
+    assert.equal((await debug({target:'s999-e999'})).diagnostics.target.state,'stale');
+    const {controls}=await call('cortex_peek',{sessionId,mode:'actions',query:'Prova'});
+    assert.equal((await debug({target:controls[0].ref})).diagnostics.target.state,'found');
+    const failure=step=>call('cortex_run',{sessionId,steps:[{timeout:250,...step}]},false);
+    const disabled=await failure({op:'click',target:'#covered'});
+    assert.deepEqual(disabled.diagnosis,{target:'disabled'});
+    assert.deepEqual((await debug({})).lastFailure.diagnosis,disabled.diagnosis);
+    assert.deepEqual((await failure({op:'click',target:'button:nth-of-type(2)'})).diagnosis,{target:'centerCovered'});
+    assert.deepEqual((await failure({op:'expect_count',target:'button',count:3})).diagnosis,{matches:2});
+    assert.deepEqual((await failure({op:'click',target:'#absent'})).diagnosis,{matches:0});
+    assert.deepEqual((await failure({op:'wait_ready',ready:{overlays:['#overlay']}})).diagnosis,{waiting:'overlay'});
+    const mismatch=await failure({op:'click',target:'#retry',timeout:1000,response:{url:origin+'/diagnostic-error',status:200}});
+    assert.deepEqual(mismatch.diagnosis,{responseStatus:503});
+    const once=await call('cortex_run',{sessionId,steps:[{op:'expect_count',target:'text:Test!',count:1}]});
+    assert.equal(once.diagnosis,undefined);
+    assert.deepEqual(Object.keys((await debug({diagnostics:'performance'})).diagnostics),['performance']);
+    await call('cortex_debug',{sessionId,diagnostics:'events',closeSession:true},false);
+    assert.equal((await debug({})).diagnostics,undefined);
+    await debug({closeSession:true});
+  }
   const open=await call('cortex_open',{url:`${origin}/?token=${secret}`});assert.equal(open.url,`${origin}/`);assert.equal(open.state,undefined);
+  assert.ok(!(await call('cortex_debug',{diagnostics:'events'})).diagnostics.events.recent.some(e=>e.status===503));
   const peek=await call('cortex_peek',{query:'Nome',limit:2});assert.equal(peek.controls[0].name,'Nome');assert.equal(peek.controls[0].value,undefined);
   const ref=peek.controls[0].ref;
   await call('cortex_run',{steps:[{op:'fill',target:`ref:${ref}`,value:'Anna'}]});
@@ -192,6 +279,15 @@ try {
     {op:'click',target:'role:button|Dettaglio',withinRow:'Mario Rossi'}
   ]});assert.equal(batch.completed,12);assert.equal(batch.state,undefined);
   const grid=await call('cortex_peek',{mode:'grid',query:'Mario',limit:1});assert.equal(grid.tables[0].matched.length,1);
+  const full=await call('cortex_peek',{query:'Mario'});
+  const actions=await call('cortex_peek',{mode:'actions',query:'Mario'});
+  assert.ok(actions.controls.some(c=>c.row?.includes('Mario Rossi')));
+  assert.deepEqual(actions.controls,full.controls);
+  assert.equal(Object.hasOwn(actions,'tables'),false);
+  const first=await call('cortex_peek',{mode:'actions',limit:1});
+  assert.equal(first.nextOffset,1);
+  const second=await call('cortex_peek',{mode:'actions',limit:1,offset:first.nextOffset});
+  assert.notEqual(first.controls[0].ref,second.controls[0].ref);
   await call('cortex_run',{steps:[{op:'click',target:'role:button|Successiva'},{op:'expect_visible',target:'text:Seconda pagina'}]});
   await call('cortex_run',{steps:[{op:'click',target:'role:button|Apri modale'},{op:'expect_visible',target:'role:button|Chiudi modale'}]});
   const modal=await call('cortex_peek');assert.ok(modal.controls.some(c=>c.name==='Chiudi modale'));assert.ok(!modal.controls.some(c=>c.name==='Cerca'));
@@ -239,12 +335,17 @@ try {
   const hiddenBusy=await call('cortex_peek',{timeout:500});assert.equal(hiddenBusy.heading,'Pagina pronta');assert.ok(hiddenBusy.controls.some(c=>c.name==='Disponibile'));
   await call('cortex_open',{url:`${origin}/visible-busy`});
   const visibleBusy=await call('cortex_peek',{timeout:100},false);assert.equal(visibleBusy.error.kind,'TimeoutError');
+  assert.equal(visibleBusy.diagnosis.waiting,'aria-busy');
   const visibleBusyPartial=await call('cortex_peek',{waitForReady:false});assert.equal(visibleBusyPartial.incomplete,true);
   // Collapsed legacy sections stay discoverable; query searches beyond table #3.
   await call('cortex_open',{url:`${origin}/documents`});
   const section=await call('cortex_peek',{query:'Quarto documento'});assert.equal(section.controls[0].role,'tab');
   await call('cortex_run',{steps:[{op:'click',target:`ref:${section.controls[0].ref}`},{op:'expect_visible',target:'css:#panel-4'}]});
   const allTables=await call('cortex_peek',{mode:'grid'});assert.equal(allTables.tables.length,3);assert.equal(allTables.moreTables,true);
+  assert.equal(allTables.nextTableOffset,3);
+  const lastTable=await call('cortex_peek',{mode:'grid',tableOffset:allTables.nextTableOffset});
+  assert.equal(lastTable.tables.length,1);assert.equal(lastTable.tables[0].title,'Quarto documento');
+  assert.equal(lastTable.nextTableOffset,undefined);
   const fourth=await call('cortex_peek',{mode:'grid',query:'Quarto documento'});assert.equal(fourth.tables.length,1);assert.equal(fourth.tables[0].title,'Quarto documento');assert.ok(fourth.tables[0].matched[0].includes('allegato-4.pdf'));
   const byFile=await call('cortex_peek',{mode:'grid',query:'allegato-4.pdf'});assert.equal(byFile.tables.length,1);
   const icons=await call('cortex_peek',{query:'Scarica file'});assert.ok(icons.controls.some(c=>c.name==='Scarica file'));
@@ -296,6 +397,44 @@ try {
   await call('cortex_run',{steps:[{op:'click',target:'css:#replace-node'}]});
   const replaced=await call('cortex_run',{steps:[{op:'click',target:`ref:${oldNode}`,timeout:100}]},false);assert.equal(replaced.failedAt,1);
   const bareReplaced=await call('cortex_run',{steps:[{op:'click',target:oldNode,timeout:100}]},false);assert.equal(bareReplaced.failedAt,1);assert.match(bareReplaced.error.message,/Ref obsoleto/);
+  await call('cortex_open',{url:`${origin}/recovery-context`});
+  const observedRow=await call('cortex_peek',{query:'Societa 12'}),oldRowRef=observedRow.controls.find(c=>c.name==='Dettaglio').ref;
+  const observedScope=await call('cortex_peek',{scope:'#right'}),oldScopedRef=observedScope.controls.find(c=>c.name==='Filtro').ref;
+  await call('cortex_run',{steps:[{op:'click',target:'#refresh'}]});
+  const recoveredRow=await call('cortex_run',{steps:[{op:'click',target:oldRowRef,withinRow:'Societa 12',scope:'#recovery-table'}]},false);
+  assert.equal(recoveredRow.error.kind,'StaleRef');assert.equal(recoveredRow.recovery.failedStepExecuted,false);assert.equal(recoveredRow.recovery.candidates.length,1);assert.match(recoveredRow.recovery.candidates[0].row,/Societa 12/);
+  const rememberedRow=await call('cortex_run',{steps:[{op:'click',target:oldRowRef}]},false);
+  assert.equal(rememberedRow.recovery.candidates.length,1);assert.match(rememberedRow.recovery.candidates[0].row,/Societa 12/);
+  const absentRow=await call('cortex_run',{steps:[{op:'click',target:oldRowRef,withinRow:'Societa assente'}]},false);
+  assert.deepEqual(absentRow.recovery.candidates,[]);
+  const recoveredScope=await call('cortex_run',{steps:[{op:'fill',target:oldScopedRef,scope:'#right',value:'must not execute'}]},false);
+  assert.equal(recoveredScope.recovery.candidates.length,1);assert.equal(recoveredScope.recovery.failedStepExecuted,false);
+  await call('cortex_run',{steps:[{op:'expect_text',target:'#hit',value:'Nessuna'},{op:'expect_value',target:'#left-input',value:''},{op:'expect_value',target:'#right-input',value:''},{op:'fill',target:recoveredScope.recovery.candidates[0].ref,scope:'#right',value:'corretto'},{op:'expect_value',target:'#right-input',value:'corretto'},{op:'expect_value',target:'#left-input',value:''},{op:'click',target:recoveredRow.recovery.candidates[0].ref,withinRow:'Societa 12'},{op:'expect_text',target:'#hit',value:'12'}]});
+  const beforeRename=await call('cortex_peek',{query:'Societa 12'}),renameRef=beforeRename.controls.find(c=>c.name==='Dettaglio').ref;
+  await call('cortex_run',{steps:[{op:'click',target:'#rename'}]});
+  const renamed=await call('cortex_run',{steps:[{op:'click',target:renameRef,withinRow:'Societa 12',scope:'#recovery-table'}]},false);
+  assert.equal(renamed.recovery.failedStepExecuted,false);assert.equal(renamed.recovery.candidates.length,1);assert.equal(renamed.recovery.candidates[0].name,'Apri dettaglio');assert.match(renamed.recovery.candidates[0].row,/Societa 12/);
+  await call('cortex_run',{steps:[{op:'expect_text',target:'#clicks',value:'1'},{op:'click',target:renamed.recovery.candidates[0].ref,withinRow:'Societa 12'},{op:'expect_text',target:'#clicks',value:'2'},{op:'click',target:'#rename-sensitive'}]});
+  const sensitiveRename=await call('cortex_run',{steps:[{op:'click',target:renamed.recovery.candidates[0].ref,withinRow:'Societa 12'}]},false);
+  assert.equal(sensitiveRename.recovery.failedStepExecuted,false);assert.equal(sensitiveRename.recovery.candidates.length,1);assert.equal(sensitiveRename.recovery.candidates[0].name,'Elimina');
+  const blockedRename=await call('cortex_run',{steps:[{op:'click',target:sensitiveRename.recovery.candidates[0].ref,withinRow:'Societa 12'}]},false);
+  assert.equal(blockedRename.completed,0);assert.match(blockedRename.error.message,/sensibile/);
+  await call('cortex_run',{steps:[{op:'expect_text',target:'#clicks',value:'2'}]});
+  await call('cortex_open',{url:`${origin}/extract-total`});
+  const totalRead=await call('cortex_run',{steps:[{op:'click',target:'#load-total'},{op:'extract',target:'#total-grid tbody tr',expectTotal:2,limit:1,fields:[{name:'row'}]}]});
+  assert.equal(totalRead.completed,2);assert.equal(totalRead.data[0].total,2);assert.deepEqual(totalRead.data[0].records,[{row:'Prima'}]);assert.equal(totalRead.data[0].nextOffset,1);assert.equal(totalRead.incomplete,true);
+  const totalPage=await call('cortex_run',{steps:[{op:'extract',target:'#total-grid tbody tr',expectTotal:2,offset:1,limit:1,fields:[{name:'row'}]}]});
+  assert.equal(totalPage.data[0].total,2);assert.deepEqual(totalPage.data[0].records,[{row:'Seconda'}]);
+  const totalTimeout=await call('cortex_run',{steps:[{op:'extract',target:'#total-grid tbody tr',expectTotal:3,timeout:400,waitForReady:false,fields:[{name:'row'}]},{op:'click',target:'#total-effect'}]},false);
+  assert.equal(totalTimeout.error.kind,'TimeoutError');assert.equal(totalTimeout.completed,0);assert.equal(totalTimeout.data,undefined);
+  assert.match(totalTimeout.error.message,/expectTotal=3; ultimo totale visibile=2/);assert.match(totalTimeout.error.message,/non stato corrente/);assert.doesNotMatch(JSON.stringify(totalTimeout),/Prima|Seconda|Nascosta/);
+  await call('cortex_run',{steps:[{op:'expect_text',target:'#total-effect-count',value:'0'}]});
+  const totalNoSample=await call('cortex_run',{steps:[{op:'click',target:'#total-busy'},{op:'extract',target:'#total-grid tbody tr',expectTotal:2,timeout:100,fields:[{name:'row'}]}]},false);
+  assert.equal(totalNoSample.error.kind,'TimeoutError');assert.equal(totalNoSample.completed,1);assert.match(totalNoSample.error.message,/expectTotal=2; nessun totale visibile osservato/);assert.doesNotMatch(totalNoSample.error.message,/ultimo totale visibile=/);
+  await call('cortex_run',{steps:[{op:'click',target:'#total-unbusy'}]});
+  const totalZero=await call('cortex_run',{steps:[{op:'extract',target:'.no-total-record',expectTotal:0,fields:[{name:'row'}]}]});assert.equal(totalZero.data[0].total,0);assert.deepEqual(totalZero.data[0].records,[]);
+  const totalEach=await call('cortex_run',{steps:[{op:'each',target:'.total-group',steps:[{op:'extract',target:'li',expectTotal:1,fields:[{name:'row'}]}]}]});assert.deepEqual(totalEach.data[0].groups.map(g=>g.data[0].records[0].row),['Uno','Due']);
+  console.log('[PASS] extract.expectTotal: delayed visible total, paging, zero, each and timeout without following action');
   await call('cortex_open',{url:`${origin}/enterprise`});
   const loopError=await call('cortex_run',{steps:[{op:'each',target:'css:section',steps:[{op:'expand',target:'css:h3 button'},{op:'expect_visible',target:'css:.missing',timeout:100},{op:'click',target:'css:h3 button'}]}]},false);
   assert.equal(loopError.failedAt,1);assert.equal(loopError.itemIndex,1);assert.equal(loopError.innerStep,2);assert.equal(loopError.completed,0);
@@ -317,6 +456,16 @@ try {
   await call('cortex_open',{url:`${origin}/hardening`});
   const rootButton=await call('cortex_peek',{scope:'#root-control'});assert.equal(rootButton.controls[0].name,'Controllo root');
   const rootGrid=await call('cortex_peek',{mode:'grid',scope:'#root-grid'});assert.equal(rootGrid.tables[0].matched[0],'root.pdf');
+  {
+    const failed=await call('cortex_run',{steps:[{op:'extract',target:'#root-grid tbody tr',fields:[{name:'file'}]},{op:'click',target:'#missing',timeout:150}]},false);
+    assert.equal(failed.data[0].records[0].file,'root.pdf');
+    for(const args of [{diagnostics:'events'},{target:'#root-control'}]){
+      const {lastFailure}=await call('cortex_debug',args);
+      assert.equal(lastFailure.failedAt,2);assert.equal(lastFailure.dataOmitted,true);
+      assert.equal(Object.hasOwn(lastFailure,'data'),false);
+    }
+    assert.deepEqual((await call('cortex_debug')).lastFailure.data,failed.data);
+  }
   const rootAlert=await call('cortex_peek',{scope:'#root-alert'});assert.deepEqual(rootAlert.alerts,['Avviso root']);
   const roles=await call('cortex_peek');assert.equal(roles.controls.find(c=>c.name==='Filtro').ariaRole,'textbox');assert.equal(roles.controls.find(c=>c.name==='Note').ariaRole,'textbox');assert.equal(roles.controls.find(c=>c.name==='Multipla').ariaRole,'listbox');
   await call('cortex_run',{steps:[{op:'fill',target:'role:text|Filtro',value:'alias'},{op:'fill',target:'role:textarea|Note',value:'nota'},{op:'select',target:'role:listbox|Multipla',value:'Uno'}]});
@@ -338,7 +487,8 @@ try {
   assert.equal(removedEach.itemIndex,2);assert.equal(removedEach.innerStep,1);assert.ok(performance.now()-removedStarted<2500);
   const removedDebug=await call('cortex_debug');assert.equal(removedDebug.lastFailure.locator.matches,0);
   const selfStarted=performance.now();const selfRemoved=await call('cortex_run',{steps:[{op:'expand',target:'#self-vanish',timeout:150}]},false);assert.equal(selfRemoved.completed,0);assert.ok(performance.now()-selfStarted<2500);
-  await call('cortex_run',{steps:[{op:'fill',frame:'#frame',target:'#missing',value:'x',timeout:100}]},false);
+  const missingFrameTarget=await call('cortex_run',{steps:[{op:'fill',frame:'#frame',target:'#missing',value:'x',timeout:100}]},false);
+  assert.equal(missingFrameTarget.diagnosis.matches,0);
   const frameDebug=await call('cortex_debug');assert.equal(frameDebug.lastFailure.locator.inFrame,true);assert.equal(frameDebug.lastFailure.locator.matches,0);
   const frameControls=await call('cortex_peek',{frame:'#frame'});assert.equal(frameControls.controls.find(c=>c.name==='Apri popup frame').ariaRole,'link');
   await call('cortex_run',{steps:[{op:'click',frame:'#frame',target:'role:a|Apri popup frame',popup:true},{op:'expect_visible',target:'text:Popup locale'}]});

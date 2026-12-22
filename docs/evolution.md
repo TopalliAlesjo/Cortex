@@ -1,19 +1,21 @@
-# Evoluzione Cortex — incremento di sviluppo, 27 ottobre 2026
+# Cortex evolution: development increment, October 27, 2026
 
-Questo incremento non certifica tutta la roadmap: distingue funzioni operative, copertura parziale e verifiche esterne ancora necessarie. Package npm privato; lo stato dei diritti è indicato in LICENSE.
+**English** | [Italiano](evolution.it.md)
 
-## Attivazione e contratti
+Updated on November 9, 2026 with the [operational improvements](improvements.md): preflight, AJAX waits, correlated evidence, opt-in body streaming, pixel diff and dedicated browsers for scripts. This increment does not certify the whole roadmap: partial coverage and external checks remain. Private npm package; the status of the rights is stated in LICENSE.
 
-La configurazione host `config.toolProfile` sceglie un catalogo immutabile per connessione:
+## Activation and contracts
 
-| Profilo | Tool |
+The host configuration `config.toolProfile` chooses an immutable catalog per connection:
+
+| Profile | Tools |
 |---|---|
 | `base` (default) | 4 legacy |
 | `visual` | 4 + observe/inspect |
 | `diagnostic` | 4 + observe/inspect/capture |
-| `extended` | fino a 10; evaluate assente senza `policy.allowScripts: true` |
+| `extended` | up to 10; evaluate is absent without `policy.allowScripts: true` |
 
-`config.modules` può selezionare `visual`, `diagnostic`, `evaluate`, `design`, `devtools`. L'ambiente bootstrap `CORTEX_TOOL_PROFILE` seleziona il profilo; il `.env` progetto NON può abilitare moduli, script, debugger o profiling. I permessi avanzati sono esclusivamente `policy.allowScripts`, `policy.allowDebugger`, `policy.allowTrace`. Quest'ultimo abilita timeline target e coverage, non trace globale del browser.
+`config.modules` can select `visual`, `diagnostic`, `evaluate`, `design`, `devtools`. The bootstrap environment `CORTEX_TOOL_PROFILE` selects the profile; the project's `.env` can NOT enable modules, scripts, debugger or profiling. The advanced permissions are exclusively `policy.allowScripts`, `policy.allowDebugger`, `policy.allowTrace`. The last one enables the target timeline and coverage, not a global browser trace.
 
 ```js
 import { createCortexRuntime } from 'cortex-browser-mcp';
@@ -22,81 +24,81 @@ const runtime = createCortexRuntime({
   config: { toolProfile: 'diagnostic', origins: ['http://127.0.0.1:8080'] },
   policy: { origins: ['http://127.0.0.1:8080'] }
 });
-// Per ogni attività: cortex_open({url, newSession:true, capture:true}),
-// quindi sessionId su tutti i tool. Nessun browser personale viene riutilizzato.
+// For each activity: cortex_open({url, newSession:true, capture:true}),
+// then sessionId on every tool. No personal browser is reused.
 ```
 
-I tool nuovi hanno `contractVersion:1`, `data`, `coverage`, `warnings`, outputSchema e fallback JSON concorde. Le immagini sono blocchi MCP `ImageContent`, mai stringhe dentro structuredContent. `imageDelivery=inline-emitted` significa emissione dal server, non prova della percezione del modello. Le risposte riportano queueMs/serverCallMs misurati, senza includere il tempo del modello.
+The new tools have `contractVersion:1`, `data`, `coverage`, `warnings`, an outputSchema and a matching JSON fallback. Images are MCP `ImageContent` blocks, never strings inside structuredContent. `imageDelivery=inline-emitted` means emitted by the server, not proof that the model perceived it. Responses report measured queueMs/serverCallMs, without including model time.
 
-## Funzioni disponibili
+## Available features
 
-### Osservazione e ispezione
+### Observation and inspection
 
-- `cortex_observe`: structure, image, hybrid, diff dei controlli osservati; live, settled o normalized espliciti. Viewport oppure crop/target già visibile, senza scroll automatico. Settled attende font correnti e immagini visibili entro timeout; non prova quiete geometrica universale.
-- Font preservati anche nel debug legacy. Live conserva animazioni/caret. Normalized disabilita animazioni/caret e dichiara la possibile emissione di transitionend.
-- Le immagini nuove mascherano input, textarea, iframe e `[data-cortex-private]`. Non è una redazione universale di testi aziendali o canvas. Il debug legacy mantiene il file locale esplicitamente richiesto e non cambia policy privacy.
-- snapshotId/pageId/epoch, intervallo acquisizione, viewport/scroll/DPR, PNG size/hash, mapping CSS→bitmap, coerenza best-effort/unstable. Nessuna atomicità promessa. Hit-test dalla bitmap server solo con stato ancora compatibile; nessun click a coordinate implicito. Trasformazioni della preview/client non sono note al server.
-- `cortex_inspect`: DOM light bounded senza valori input, computed richiesto, CSSOM candidate con condizioni e winner unknown, box/quads Chromium, AX browser parziale, layout/antenati/overflow, pseudo/stati osservati, font effettivi via CDP quando disponibili. Fallback dichiarati per facet non disponibili.
-- Frame autorizzati: lettura strutturale e ispezione DOM/CSS locali. Immagini frame, mapping di frame trasformati, script/DevTools frame e AX OOPIF non implementati. Shadow chiusi e source map non risolti. I ref restano verificati sul nodo vivo per le azioni legacy.
-- `cortex_run` aggiunge hover/focus/scroll di un contenitore/resize top-level; restano 25 step, 200 atomiche, stop al primo errore. La diff è strutturale, non pixel diff e non valuta qualità estetica.
+- `cortex_observe`: structure, image, hybrid, diff of the observed controls; explicit live, settled or normalized. Viewport, or an already visible crop/target, without automatic scrolling. Settled waits for current fonts and visible images within the timeout; it does not prove universal geometric stillness.
+- Fonts are preserved in legacy debug too. Live keeps animations/caret. Normalized disables animations/caret and declares that transitionend may be emitted.
+- New images mask input, textarea, iframe and `[data-cortex-private]`. This is not universal redaction of company text or canvas. Legacy debug keeps the explicitly requested local file and does not change the privacy policy.
+- snapshotId/pageId/epoch, acquisition interval, viewport/scroll/DPR, PNG size/hash, CSS→bitmap mapping, best-effort/unstable consistency. No atomicity is promised. Hit-testing from the server bitmap only while the state is still compatible; no implicit coordinate clicks. Transformations made by the preview/client are not known to the server.
+- `cortex_inspect`: bounded light DOM without input values, requested computed styles, candidate CSSOM with conditions and unknown winner, Chromium box/quads, partial browser AX, layout/ancestors/overflow, observed pseudo-elements/states, actual fonts through CDP when available. Fallbacks are declared for unavailable facets.
+- Authorized frames: local structural reading and DOM/CSS inspection. Frame images, mapping of transformed frames, frame scripts/DevTools and OOPIF AX are not implemented. Closed shadow roots and source maps are not resolved. Refs are still verified on the live node for legacy actions.
+- `cortex_run` adds hover/focus/scroll of a container/top-level resize; the limits remain 25 steps, 200 atomic operations and stop at the first error. The `cortex_observe` diff is structural or, with `diffKind: pixels`, on pixels; it does not judge aesthetic quality.
 
-### Diagnostica e JavaScript
+### Diagnostics and JavaScript
 
-- `cortex_open(capture:true)` arma listener prima del goto; `cortex_capture(start)` acquisisce solo eventi futuri. Una capture attiva/sessione, stop automatico, status/summary/list/detail e paginazione solo dopo seal.
-- Context request/response/failure, hop redirect, console warning/error e stack pageerror, identificatori opachi, URL e token riconoscibili redatti. HTTP 500 è risposta ricevuta, non requestfailed.
-- WS opzionale: lifecycle e conteggi byte dei frame, payload omesso, massimo 64 socket agganciati. Download: soli metadata, nessun salvataggio. SSE opaco; worker e traffico pre-start non certificati. Le quote riguardano dati gestiti, non i buffer interni Playwright/CDP.
-- Body/header/payload off: nessun `response.body()` e nessun refetch. Il requisito body bounded resta **da implementare** con backend streaming o processo dedicato; Content-Length non è una garanzia sufficiente.
-- `operationId` opzionale in run, obbligatorio in evaluate. Nei profili estesi run ne genera uno se assente. Il ledger conserva gli ID per la vita della sessione, restituisce il risultato noto per duplicati, rifiuta argomenti diversi e nuovi ID oltre quota. Dopo chiusura/crash non esiste garanzia exactly-once del backend. Il ledger root sopravvive al cleanup idle del browser.
-- `cortex_debug(operationId)` legge stato e step; `pages:true` elenca pagine possedute. I nuovi tool accettano pageId posseduti per operazioni mirate. La selezione permanente tab tramite run non è implementata.
-- `cortex_evaluate` accetta corpo JavaScript con `return`, `argumentJson`, pageId/epoch e timeout. È sempre potenzialmente mutativo. Nessun accesso Node/host. Serializer bounded senza invocazione volontaria di getter/toJSON, tag per cicli/BigInt/undefined e DOM descriptor.
-- Timeout/cancel: control lane timer separata dalla FIFO, tentativo `Runtime.terminateExecution`, chiusura della pagina posseduta, esito unknown e no replay. Non è una sandbox contro renderer compromessi né un hard kill per processo. Proxy/getter ostili possono bloccare il target: serve isolamento di processo per una garanzia più forte.
+- `cortex_open(capture:true)` arms the listeners before the goto; `cortex_capture(start)` captures only future events. One active capture per session, automatic stop, status/summary/list/detail, and pagination only after the seal.
+- Context request/response/failure, redirect hops, console warnings/errors and pageerror stacks, opaque identifiers, recognizable URLs and tokens redacted. An HTTP 500 is a received response, not a requestfailed.
+- Optional WS: lifecycle and frame byte counts, payload omitted, at most 64 attached sockets. Downloads: metadata only, nothing saved. SSE is opaque; workers and traffic before the start are not certified. Quotas concern managed data, not the internal Playwright/CDP buffers.
+- Body/header off by default: the host policy can authorize limited streaming capture for JSON/text/plain with selected headers. No response.body() or refetch; the actual bytes are checked independently of Content-Length. This diagnostic mode is explicitly perturbing: it restores the original response, or aborts it when over quota. Workers/SSE, disallowed MIME types, and compressed responses or responses without a length remain excluded. The full contract is in [improvements.md](improvements.md).
+- `operationId` is optional in run and required in evaluate. In the extended profiles run generates one if it is missing. The ledger keeps the IDs for the life of the session, returns the known result for duplicates, and rejects different arguments and new IDs over quota. After a close/crash there is no exactly-once guarantee for the backend. The root ledger survives the browser's idle cleanup.
+- `cortex_debug(operationId)` reads state and steps; `pages:true` lists the owned pages. The new tools accept owned pageIds for targeted operations. Permanent tab selection through run is not implemented.
+- `cortex_evaluate` accepts a JavaScript body with `return`, `argumentJson`, pageId/epoch and timeout. It is always potentially mutating. No Node/host access. Bounded serializer without deliberately invoking getters/toJSON, tags for cycles/BigInt/undefined, and DOM descriptors.
+- Timeout/cancel: a timer control lane separate from the FIFO. The shared profile tries Runtime.terminateExecution and closes the page. With the host policy isolateScripts=true every newSession has a dedicated browser, forcibly terminated on timeout; evaluate on the shared root is denied. Unknown outcome, possible effects and no replay; it is not a sandbox against compromise of the operating system/host.
 
-### Design e DevTools
+### Design and DevTools
 
-- `cortex_design`: build/get/compare/export/import di profili v1 in memoria, prove da snapshot della stessa sessione, campioni ordinati di CSS e copertura/stati mancanti. Draft/observed separati dall'approvazione. Import legacy v0/assenza versione migra a v1 senza mutare l'input; versioni future rifiutate. L'import non conserva approvazioni.
-- Solo la policy host può approvare campioni tramite `approvedDesign={samplesHash,approver,version}`. Nessun parametro del modello concede approvazione. Export è JSON da salvare esplicitamente tramite host; nessuna persistenza automatica o file input arbitrario.
-- La comparison confronta campioni ordinati; non è matching semantico di componenti. URL stylesheet senza hash contenuto non provano freshness: stale può essere unknown. Non certifica estetica, UX, WCAG o soddisfazione utente.
-- `cortex_devtools`: metriche CDP, heap usage numerico, conteggi storage senza chiavi/valori/cookie, coverage di esecuzione con lease, pause/resume con auto-resume max 2 s, timeline target limitata a LCP/layout-shift.
-- `trace-start` è esplicitamente **target-performance-timeline**, non Tracing globale Chromium. Trace browser-wide, heap snapshot, breakpoint/source debugger e metodi CDP arbitrari restano non disponibili, per evitare esposizione di altre sessioni e payload non bounded.
+- `cortex_design`: build/get/compare/export/import of v1 profiles in memory, evidence from snapshots of the same session, ordered CSS samples and coverage/missing states. Draft/observed are separate from approval. Importing legacy v0 or a missing version migrates to v1 without mutating the input; future versions are rejected. Import does not preserve approvals.
+- Only the host policy can approve samples through `approvedDesign={samplesHash,approver,version}`. No model parameter grants approval. Export is JSON to be saved explicitly through the host; no automatic persistence or arbitrary file input.
+- The comparison compares ordered samples; it is not semantic matching of components. Stylesheet URLs without a content hash do not prove freshness: stale may be unknown. It does not certify aesthetics, UX, WCAG or user satisfaction.
+- `cortex_devtools`: CDP metrics, numeric heap usage, storage counts without keys/values/cookies, execution coverage with a lease, pause/resume with auto-resume after at most 2 s, target timeline limited to LCP/layout-shift.
+- `trace-start` is explicitly **target-performance-timeline**, not global Chromium Tracing. Browser-wide trace, heap snapshot, breakpoint/source debugger and arbitrary CDP methods remain unavailable, to avoid exposing other sessions and unbounded payloads.
 
-## Quote e lifecycle
+## Quotas and lifecycle
 
-| Risorsa | Limite di questo incremento |
+| Resource | Limit in this increment |
 |---|---|
-| Dati gestiti runtime | 64 MiB serializzati/riservati condivisi; non RSS |
-| Snapshot/sessione | 20, 4 MiB metadata totali, TTL 30 min e sweep periodico |
-| PNG/call | max 4 MP CSS, 4 MiB codificati; una immagine/call, nessun file persistente nuovo |
-| Capture/sessione | 1 attiva, 4 conservate, 30 s default / 120 s max |
-| Eventi | 5000/capture, 4 MiB metadata totali/sessione; drop espliciti |
-| Capture sealed | TTL 10 min, sweep 30 s, nessun dettaglio retroattivo |
-| Ledger/sessione | 256 ID, tombstone conservati fino a close, risposte cache max 64 KiB |
-| Script | 32 KiB codice, 16 KiB argomento JSON, 2 s default/10 s max, risultato 32 KiB, profondità 6 |
-| Profilo | 10/sessione, 1 MiB totale, TTL 30 min |
-| DevTools | riserva 1 MiB/pagina posseduta, max 10 s coverage/timeline, 1000 eventi timeline |
-| Output strutturato | max 64 KiB; richiedere scope/list più piccoli al superamento |
+| Managed runtime data | 64 MiB serialized/reserved, shared; not RSS |
+| Snapshots/session | 20, 4 MiB total metadata, TTL 30 min and periodic sweep |
+| PNG/call | max 4 MP CSS, 4 MiB encoded; one image/call, no new persistent file |
+| Captures/session | 1 active, 4 kept, 30 s default / 120 s max |
+| Events | 5000/capture, 4 MiB total metadata/session; explicit drops |
+| Sealed captures | TTL 10 min, sweep 30 s, no retroactive detail |
+| Ledger/session | 256 IDs, tombstones kept until close, cached responses max 64 KiB |
+| Scripts | 32 KiB code, 16 KiB JSON argument, 2 s default/10 s max, 32 KiB result, depth 6 |
+| Profiles | 10/session, 1 MiB total, TTL 30 min |
+| DevTools | 1 MiB reserved/owned page, max 10 s coverage/timeline, 1000 timeline events |
+| Structured output | max 64 KiB; request a smaller scope/list when exceeded |
 
-Cleanup su close/session close/idle; collector sganciati, timer cancellati, gruppi oggetti/CDP rilasciati. Immagini nuove in memoria solo durante la call: nessuna promessa di cancellazione degli artifact del debug legacy. Le modalità guarded (cache disabilitata dal routing, SW bloccati) restano invariate e dichiarate. Profilo fidelity e remoto HTTP multi-tenant non introdotti.
+Cleanup on close/session close/idle; collectors detached, timers cancelled, object groups/CDP released. New images stay in memory only during the call: no promise to delete legacy debug artifacts. The guarded modes (cache disabled by routing, SW blocked) remain unchanged and declared. No fidelity profile or multi-tenant remote HTTP has been introduced.
 
-## Tracciamento roadmap
+## Roadmap tracking
 
-| Milestone | Stato implementativo | Gate ancora aperto |
+| Milestone | Implementation status | Gate still open |
 |---|---|---|
-| M0 | Contratti, matrice e licenza source available; titolarità confermata dall'autore | Cronologia Git pubblica non ancora creata; verifica indipendente di eventuali diritti pregressi non eseguita |
-| M1 | Immagine inline fedele con mask, crop, metadata, hit-test e diff controlli | Canary di percezione su client/modello reali; pixel diff, frame transforms, crop da snapshot originale |
-| M2 | Capture preventiva, metadata/console/query/detail, quote e seal | Body/header streaming bounded, SSE/worker completi e coverage backend |
-| M3 | DOM/CSSOM/computed/layout/AX/quads/font mirati | Cascata completa, source map, shadow/frame avanzati |
-| M4 | Evaluate opt-in, serializer, target epoch, timeout/close e ledger | Processo browser dedicato e hard kill di script ostili |
-| M5 | Profili draft/host-approved, import/migrazione/export e comparison | Asset hash/source provenance completi, matching componenti e review indipendente |
-| M6 | Timing/cap/diff controlli, harness osservazioni A/B/C | Ablazioni, costo/token dei modelli e protocollo scientifico §12 |
-| M7 | Workflow CI nativo previsto e stdio/SDK fixture | Esecuzioni native Linux/macOS, GUI client e remoto autenticato |
-| M8 | Metriche/storage counts/heap usage, coverage/timeline target, debugger lease | Heap snapshot, trace globale isolato, debugger sorgenti |
+| M0 | Contracts, matrix and source available license; ownership confirmed by the author | Independent verification of any prior rights not performed |
+| M1 | Faithful inline image, mask/crop/metadata, hit-test, control diff and pixel diff with thresholds/masks | Real client/model canaries; frame transforms and cropping of the original snapshot bytes |
+| M2 | Capture started in advance, metadata/console/query/detail, quotas/seal and limited opt-in body streaming | Full SSE/workers, compressed/length-less responses and backend coverage |
+| M3 | Targeted DOM/CSSOM/computed/layout/AX/quads/fonts | Full cascade, source maps, advanced shadow/frames |
+| M4 | Opt-in evaluate, serializer, target epoch, ledger and host opt-in dedicated browser killed on timeout | Cross-platform/soak certification and isolation of the host process/OS |
+| M5 | Draft/host-approved profiles, import/migration/export and comparison | Full asset hash/source provenance, component matching and independent review |
+| M6 | Timing/caps/control diff, A/B/C observation harness | Ablations, model cost/tokens and scientific protocol §12 |
+| M7 | Planned native CI workflow and stdio/SDK fixtures | Native Linux/macOS runs, GUI clients and authenticated remote |
+| M8 | Metrics/storage counts/heap usage, target coverage/timeline, debugger lease | Heap snapshot, isolated global trace, source debugger |
 
-Non marcare l'intera roadmap come completata sulla base di questi smoke. Un confronto con modelli AI, valutatori indipendenti e soak di 60 minuti richiede una campagna distinta.
+Do not mark the whole roadmap as complete on the basis of these smoke tests. A comparison with AI models, independent evaluators and a 60-minute soak requires a separate campaign.
 
-## Validazione e fonti tecniche
+## Validation and technical sources
 
-Gate standalone: `npm run test:verify` (unit, browser/stdio, lifecycle, scenari SDK/Chromium e consumer tarball). Risultati locali e istruzioni nel [README](../README.md#verifica-e-risoluzione-problemi).
+Standalone gate: `npm run test:verify` (unit, browser/stdio, lifecycle, SDK/Chromium scenarios, isolation and tarball consumer). Local results and instructions are in the [README](../README.md#testing-and-troubleshooting).
 
-Riferimenti primari consultati: [MCP Tools e ImageContent](https://modelcontextprotocol.io/specification/2025-11-25/server/tools), [Playwright screenshot](https://playwright.dev/docs/api/class-page#page-screenshot), [Chromium PerformanceTimeline](https://chromedevtools.github.io/devtools-protocol/tot/PerformanceTimeline/). L'implementazione è confrontata anche con il codice Playwright installato 1.58.2; upstream corrente non costituisce certificazione della versione fissata.
+Primary references consulted: [MCP Tools and ImageContent](https://modelcontextprotocol.io/specification/2025-11-25/server/tools), [Playwright screenshot](https://playwright.dev/docs/api/class-page#page-screenshot), [Chromium PerformanceTimeline](https://chromedevtools.github.io/devtools-protocol/tot/PerformanceTimeline/). The implementation was also compared with the installed Playwright 1.58.2 code; current upstream does not certify the pinned version.
 
-Riavviare il server Cortex e riconnettere il client per caricare codice/catalogo aggiornati. Se cambia il lockfile, eseguire `npm ci --ignore-scripts`; se cambia Playwright, reinstallare il browser con `npm run browser:install`.
+Restart the Cortex server and reconnect the client to load the updated code/catalog. If the lockfile changes, run `npm ci --ignore-scripts`; if Playwright changes, reinstall the browser with `npm run browser:install`.

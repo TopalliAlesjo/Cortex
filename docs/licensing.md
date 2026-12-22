@@ -1,21 +1,23 @@
-# Licenza e rivendita
+# License and resale
 
-Cortex usa **Cortex Source-Available Non-Resale License 1.0**, un testo personalizzato contenuto integralmente in [LICENSE](../LICENSE). Questa pagina ne facilita la lettura; il testo della licenza definisce i permessi effettivi.
+**English** | [Italiano](licensing.it.md)
 
-| Attività | Condizione |
+Cortex uses the **Cortex Source-Available Non-Resale License 1.0**, a custom text contained in full in [LICENSE](../LICENSE). This page makes it easier to read; the license text defines the actual permissions.
+
+| Activity | Condition |
 |---|---|
-| Studiare, usare e modificare Cortex | Consentito. |
-| Usarlo internamente in azienda o per svolgere lavoro professionale | Consentito. |
-| Condividere copie e fork gratuitamente | Consentito mantenendo licenza, attribuzioni e indicazione delle modifiche. |
-| Vendere Cortex, un fork o un bundle che lo contiene | Richiede un accordo scritto separato con il titolare dei diritti interessati. |
-| Offrire Cortex o le sue capacità browser come servizio/API/MCP a pagamento | Richiede un accordo scritto separato. |
-| Vendere risultati del proprio lavoro senza distribuire Cortex | Consentito. |
-| Consulenza, installazione o supporto opzionali | Consentiti se il pagamento non compra né condiziona copia, licenza o accesso al software. |
+| Studying, using and modifying Cortex | Allowed. |
+| Using it internally in a company or to carry out professional work | Allowed. |
+| Sharing copies and forks for free | Allowed, keeping the license, attributions and an indication of the changes. |
+| Selling Cortex, a fork or a bundle that contains it | Requires a separate written agreement with the holder of the rights concerned. |
+| Offering Cortex or its browser capabilities as a paid service/API/MCP | Requires a separate written agreement. |
+| Selling the results of your own work without distributing Cortex | Allowed. |
+| Optional consulting, installation or support | Allowed if the payment neither buys nor conditions the copy, license or access to the software. |
 
-La scelta preserva l'uso professionale e vieta di rivendere il software, anche rinominato o modificato. I servizi a pagamento che danno accesso a Cortex rientrano nel divieto; usare Cortex come strumento interno per lavorare su un progetto cliente è consentito.
+This choice preserves professional use and prohibits reselling the software, even renamed or modified. Paid services that give access to Cortex fall under the prohibition; using Cortex as an internal tool to work on a client project is allowed.
 
-È **source available**, non open source secondo la definizione OSI: quest'ultima richiede libertà di redistribuzione anche commerciale. Vedere la [Open Source Definition](https://opensource.org/osd). Nel post e nel README usare quindi “source available”.
+It is **source available**, not open source under the OSI definition, which also requires the freedom to redistribute commercially. See the [Open Source Definition](https://opensource.org/osd). Posts and the README should therefore say "source available".
 
-Non è stata usata PolyForm Noncommercial perché limiterebbe anche l'uso commerciale interno, oltre la sola rivendita richiesta dall'autore. Fonte: [testo ufficiale PolyForm Noncommercial](https://polyformproject.org/licenses/noncommercial/1.0.0).
+PolyForm Noncommercial was not used because it would also restrict internal commercial use, beyond the resale-only restriction the author wanted. Source: [official PolyForm Noncommercial text](https://polyformproject.org/licenses/noncommercial/1.0.0).
 
-Le dipendenze di terzi conservano le loro licenze. Una nuova licenza non può ritirare permessi già validamente concessi su versioni precedenti sotto altri termini.
+Third-party dependencies keep their own licenses. A new license cannot withdraw permissions already validly granted on earlier versions under other terms.

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { domainError, instrumentation } from './contracts.js';
 import { redact } from '../core/cortex-utils.js';
+import { comparePng } from './pixel-diff.js';
 
 export function browserState() {
   const key=Symbol.for('cortex.observation');
@@ -34,26 +35,38 @@ export async function resolveNode(doc,target,locate) {
   }
   return handle;
 }
-export async function observe({page,doc,args,identity,snapshots,peek,locate}) {
+export async function observe({page,doc,args,identity,snapshots,pixelSnapshots,budget,peek,locate}) {
   const startedAt=new Date().toISOString(),mode=args.mode??'hybrid',stability=args.stability??'live';
   if(args.frame&&mode!=='structure')throw domainError('UnsupportedCapability','Immagine di frame selezionato non ancora supportata; usare ispezione del frame.');
   if(args.target&&args.clip)throw domainError('PolicyDenied','Specificare target oppure clip.');
   if(mode==='diff'&&!args.sinceSnapshotId)throw domainError('StaleObservation','Diff richiede sinceSnapshotId.');
+  if(mode!=='diff'&&['diffKind','pixelThreshold','maxChangedRatio','maskRects'].some(key=>Object.hasOwn(args,key)))throw domainError('PolicyDenied','Parametri diff richiedono mode=diff.');
+  const pixelDiff=mode==='diff'&&args.diffKind==='pixels';
+  const base=pixelDiff?snapshots.get(args.sinceSnapshotId):null;
   if(stability==='settled') {
     await doc.waitForFunction(()=>document.fonts?.status!=='loading'&&[...document.images].filter(i=>{const r=i.getBoundingClientRect();return r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth;}).every(i=>i.complete),null,{timeout:args.timeout??3000});
   }
-  let scope;
-  if(args.target&&mode!=='image'){
-    const handle=await resolveNode(doc,args.target,locate);
+  // A structural diff compares controls sampled with the base limit and scope.
+  const reference=mode==='diff'&&!pixelDiff?snapshots.get(args.sinceSnapshotId):null;
+  const inherited=Array.isArray(reference?.structure?.controls)?reference.sample:null;
+  const sample={limit:args.limit??inherited?.limit??20,target:args.target??inherited?.target,frame:args.frame};
+  let scope,scopeLost=false;
+  if(sample.target&&mode!=='image'&&!pixelDiff)try{
+    const handle=await resolveNode(doc,sample.target,locate);
     try{
       const candidate=await peek(page,{frame:args.frame,mode:'candidates',nodes:[handle],limit:1,waitForReady:false});
       if(!candidate.candidates?.[0]?.ref)throw domainError('StaleRef','Scope non più disponibile.');
       scope=`[data-cortex-ref="${candidate.candidates[0].ref}"]`;
     }finally{await handle.dispose();}
+  }catch(error){
+    // An inherited scope can disappear: return a page sample as the new base.
+    if(args.target)throw error;
+    scopeLost=true;delete sample.target;
   }
+  sample.scope=scope;
   const initialIdentity=identity(page);
-  const structure=mode!=='image'?await peek(page,{frame:args.frame,scope,limit:args.limit??20,waitForReady:false}):null;
-  const before=await doc.evaluate(browserState),clip=args.clip?{...args.clip}:null;
+  const structure=mode!=='image'&&!pixelDiff?await peek(page,{frame:args.frame,scope,limit:sample.limit,waitForReady:false}):null;
+  const before=await doc.evaluate(browserState),clip=args.clip?{...args.clip}:pixelDiff?base.area:null;
   let area=clip??{x:0,y:0,...before.viewport};
   if(args.target) {
     const handle=await resolveNode(doc,args.target,locate);
@@ -62,15 +75,34 @@ export async function observe({page,doc,args,identity,snapshots,peek,locate}) {
   }
   if(area.x<0||area.y<0||area.width<1||area.height<1||area.x+area.width>before.viewport.width||area.y+area.height>before.viewport.height)
     throw domainError('PolicyDenied','Crop deve essere interamente visibile nella viewport, senza scroll implicito.');
-  const mapping=[];
-  for(const control of structure?.controls??[]) {
-    let handle;
-    try{handle=await resolveNode(doc,control.ref,locate);const rect=await handle.evaluate(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};});mapping.push({ref:control.ref,rect,space:args.frame?'frame-local-viewport-css':'top-level-viewport-css'});}
-    catch{/* A stale control is excluded and coverage remains partial. */}
-    finally{await handle?.dispose().catch(()=>{});}
+  const refs=structure?.controls.map(control=>control.ref).filter(ref=>/^s\d+-e\d+$/.test(ref))??[];
+  const space=args.frame?'frame-local-viewport-css':'top-level-viewport-css';
+  let mapping=[];
+  if(refs.length) {
+    // Keep Playwright's CSS matching (including open shadow roots) so copied
+    // attributes remain ambiguous. Verify registry identity before reading geometry.
+    const selector=refs.map(ref=>`[data-cortex-ref="${ref}"]`).join(',');
+    mapping=await doc.locator(selector).evaluateAll((nodes,{refs,space})=>{
+      const registry=document[Symbol.for('cortex.refs')];
+      const matches=new Map();
+      for(const node of nodes) {
+        const ref=node.getAttribute('data-cortex-ref');
+        matches.set(ref,matches.has(ref)?null:node);
+      }
+      const mapped=[];
+      for(const ref of refs) {
+        const node=matches.get(ref);
+        if(!node?.isConnected||registry?.refs.get(ref)?.deref()!==node)continue;
+        try {
+          const {x,y,width,height}=node.getBoundingClientRect();
+          mapped.push({ref,rect:{x,y,width,height},space});
+        } catch {/* A stale control is excluded and coverage remains partial. */}
+      }
+      return mapped;
+    },{refs,space}).catch(()=>[]);
   }
   let bytes=null,bitmap=null;
-  if(['image','hybrid'].includes(mode)) {
+  if(['image','hybrid'].includes(mode)||pixelDiff) {
     if(Math.ceil(area.width)*Math.ceil(area.height)>4000000)throw domainError('BudgetExceeded','Area oltre 4 megapixel CSS; scegliere un crop.');
     bytes=await page.screenshot({type:'png',fullPage:false,scale:'css',animations:stability==='normalized'?'disabled':'allow',caret:stability==='normalized'?'hide':'initial',
       ...(clip||args.target?{clip:{...area}}:{}),
@@ -80,17 +112,31 @@ export async function observe({page,doc,args,identity,snapshots,peek,locate}) {
   }
   const after=await doc.evaluate(browserState),current=identity(page);
   const snapshotId=randomUUID();
-  const designSample=await doc.evaluate(()=>[...document.querySelectorAll('h1,h2,label,button,a,input,select,textarea')].slice(0,20).map(e=>{const s=getComputedStyle(e);return {tag:e.tagName.toLowerCase(),fontFamily:s.fontFamily,fontSize:s.fontSize,fontWeight:s.fontWeight,lineHeight:s.lineHeight,color:s.color,backgroundColor:s.backgroundColor,padding:s.padding,borderRadius:s.borderRadius};}));
-  const sources=await doc.evaluate(()=>[...document.styleSheets].slice(0,50).map(s=>({url:s.href||'inline',disabled:s.disabled,media:s.media.mediaText,contentHash:'unavailable'})));
+  const {designSample,sources}=await doc.evaluate(()=>({
+    designSample:Array.prototype.slice.call(document.querySelectorAll('h1,h2,label,button,a,input,select,textarea'),0,20).map(e=>{const s=getComputedStyle(e);return {tag:e.tagName.toLowerCase(),fontFamily:s.fontFamily,fontSize:s.fontSize,fontWeight:s.fontWeight,lineHeight:s.lineHeight,color:s.color,backgroundColor:s.backgroundColor,padding:s.padding,borderRadius:s.borderRadius};}),
+    sources:Array.prototype.slice.call(document.styleSheets,0,50).map(s=>({url:s.href||'inline',disabled:s.disabled,media:s.media.mediaText,contentHash:'unavailable'}))
+  }));
   const data={snapshotId,target:current,startedAt,finishedAt:new Date().toISOString(),mode,stability,instrumentation,
-    structure,mapping,designSample:clean(designSample),sources:clean(sources),state:after,area,bitmap,imageDelivery:bytes?'inline-emitted':'not-requested',
+    structure,mapping,sources:clean(sources),state:after,area,bitmap,imageDelivery:bytes?'inline-emitted':'not-requested',
     coherence:sameState(before,after)&&initialIdentity.documentEpoch===current.documentEpoch?'best-effort':'unstable',
     transformations:stability==='normalized'?['animations-disabled-may-fire-transitionend','caret-hidden','input-textarea-iframe-private-masks']:['input-textarea-iframe-private-masks'],
     coordinateMapping:bitmap?{from:'top-level-viewport-css',to:'server-bitmap-pixels',origin:{x:area.x,y:area.y},scaleX:bitmap.width/area.width,scaleY:bitmap.height/area.height,
       modelImageTransform:'unknown-to-server',actionable:false}:null};
-  if(mode==='diff') {
-    const base=snapshots.get(args.sinceSnapshotId);
-    if(base.target.pageId!==current.pageId||base.target.documentEpoch!==current.documentEpoch||JSON.stringify(base.state.viewport)!==JSON.stringify(after.viewport))data.diff={baseSnapshotId:args.sinceSnapshotId,resetRequired:true,reason:'target-epoch-viewport-changed'};
+  if(pixelDiff) {
+    const compatible=base.target.pageId===current.pageId&&base.target.documentEpoch===current.documentEpoch&&sameState(base.state.viewport,after.viewport)&&sameState(base.state.scroll,after.scroll)&&sameState(base.area,area)&&base.stability===stability;
+    if(!compatible)data.diff={kind:'pixels',resetRequired:true,reason:'target-epoch-viewport-scroll-area-stability-changed'};
+    else {
+      const basePixels=pixelSnapshots.get(args.sinceSnapshotId),reserved=bitmap.width*bitmap.height*16;
+      budget.reserve(reserved);
+      try{data.diff={baseSnapshotId:args.sinceSnapshotId,...comparePng(Buffer.from(basePixels.png,'base64'),bytes,{...args,area})};}
+      finally{budget.release(reserved);}
+    }
+  }else if(mode==='diff') {
+    const base=reference;
+    if(!Array.isArray(base.structure?.controls))data.diff={baseSnapshotId:args.sinceSnapshotId,resetRequired:true,reason:'missing-base-structure'};
+    else if(base.target.pageId!==current.pageId||base.target.documentEpoch!==current.documentEpoch||JSON.stringify(base.state.viewport)!==JSON.stringify(after.viewport))data.diff={baseSnapshotId:args.sinceSnapshotId,resetRequired:true,reason:'target-epoch-viewport-changed'};
+    else if(scopeLost||base.sample.frame!==sample.frame||base.sample.target!==sample.target&&base.sample.scope!==sample.scope||
+      base.sample.limit!==sample.limit&&(base.structure.moreControls||structure.moreControls))data.diff={baseSnapshotId:args.sinceSnapshotId,resetRequired:true,reason:'sample-limit-or-scope-changed'};
     else {
       const previous=new Map((base.structure?.controls??[]).map(c=>[c.ref,c])),next=new Map((structure?.controls??[]).map(c=>[c.ref,c]));
       data.diff={baseSnapshotId:args.sinceSnapshotId,resetRequired:false,kind:'observed-controls-only',
@@ -98,8 +144,10 @@ export async function observe({page,doc,args,identity,snapshots,peek,locate}) {
         changed:[...next].filter(([id,c])=>previous.has(id)&&JSON.stringify(c)!==JSON.stringify(previous.get(id))).map(([,c])=>c)};
     }
   }
-  snapshots.put(data,snapshotId);
-  return {data,images:bytes?[{type:'image',mimeType:'image/png',data:bytes.toString('base64')}]:[],warnings:['Best effort: DOM e pixel non atomici; animazioni/canvas non interamente osservabili.','Input, textarea, iframe e data-cortex-private mascherati.']};
+  const png=bytes?.toString('base64');
+  if(bytes)pixelSnapshots.put({png},snapshotId);
+  snapshots.put({...data,sample,designSample:clean(designSample)},snapshotId);
+  return {data,images:bytes?[{type:'image',mimeType:'image/png',data:png}]:[],warnings:['Best effort: DOM e pixel non atomici; animazioni/canvas non interamente osservabili.','Input, textarea, iframe e data-cortex-private mascherati.']};
 }
 
 // Runs in the selected document; never returns input values, arbitrary properties or executable source.

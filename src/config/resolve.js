@@ -53,6 +53,8 @@ export function createConfigResolver({projectPath,config={},policy={},env=proces
     };
     const artifacts=resolve(host.artifacts??values.CORTEX_ARTIFACTS??path.join(os.homedir(),'.cortex','artifacts'));
     await assertWithin(artifacts,ceiling.artifactRoots,'Directory artifact');
+    const uploads=(host.uploads??String(values.CORTEX_UPLOAD_ROOTS||'').split(',').map(x=>x.trim()).filter(Boolean)).map(resolve);
+    if(ceiling.uploadRoots)for(const root of uploads)await assertWithin(root,ceiling.uploadRoots,'Cartella upload');
     const executable=host.executablePath??values.CORTEX_CHROME_PATH??values.BROWSER_EXECUTABLE_PATH;
     const profile=host.profileDir??values.CORTEX_PROFILE_DIR;
     const launch={
@@ -63,7 +65,7 @@ export function createConfigResolver({projectPath,config={},policy={},env=proces
     };
     if(profile)await assertWithin(launch.profileDir,ceiling.profileRoots,'Profilo browser');
     if(typeof launch.headless!=='boolean')throw fail('headless deve essere booleano.');
-    return {origins:[...origins],artifacts,launch};
+    return {origins:[...origins],artifacts,uploads,launch,project};
   };
 }
 export async function configFor(projectPath) {return createConfigResolver()(projectPath);}

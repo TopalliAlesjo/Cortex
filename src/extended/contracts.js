@@ -23,22 +23,26 @@ export function resolveFeatures({config={},policy={},env=process.env}={}) {
   if(!Array.isArray(modules)||modules.some(value=>!profiles.extended.includes(value)))throw fail('Moduli Cortex non validi.');
   const enabled=new Set(modules),allowScripts=policy.allowScripts===true;
   if(enabled.has('evaluate')&&!allowScripts)enabled.delete('evaluate');
-  return Object.freeze({modules:Object.freeze([...enabled]),allowScripts,allowDebugger:policy.allowDebugger===true,
-    allowTrace:policy.allowTrace===true,approvedDesign:structuredClone(policy.approvedDesign??null)});
+  return Object.freeze({modules:Object.freeze([...enabled]),allowScripts,isolateScripts:allowScripts&&policy.isolateScripts===true,allowResponseBodies:policy.allowResponseBodies===true,allowDebugger:policy.allowDebugger===true,
+    allowRequestBodies:policy.allowRequestBodies===true,allowTrace:policy.allowTrace===true,approvedDesign:structuredClone(policy.approvedDesign??null)});
 }
 export function extendedDefinitions(features) {
   const tools=[];
   if(features.modules.includes('visual'))tools.push(
-    definition('cortex_observe','Osservazione v1: immagine MCP inline fedele, struttura e geometria bounded. Snapshot non atomico; diff strutturale esplicito.',{
+    definition('cortex_observe','Osservazione v1: immagine MCP inline fedele, struttura e geometria bounded. Snapshot non atomico; diff strutturale o pixel con soglie e maschere.',{
       ...target,mode:choice(['structure','image','hybrid','diff']),target:string(350),
+      diffKind:choice(['structure','pixels']),pixelThreshold:integer(0,255),maxChangedRatio:{type:'number',minimum:0,maximum:1},
+      maskRects:{type:'array',maxItems:10,items:object({x:{type:'number',minimum:0},y:{type:'number',minimum:0},width:{type:'number',minimum:1},height:{type:'number',minimum:1}},['x','y','width','height'])},
       clip:object({x:{type:'number',minimum:0},y:{type:'number',minimum:0},width:{type:'number',minimum:1},height:{type:'number',minimum:1}},['x','y','width','height']),
       stability:choice(['live','settled','normalized']),limit:integer(1,50),sinceSnapshotId:string(),timeout:integer(100,10000)},[],mutating),
     definition('cortex_inspect','Ispezione mirata DOM/computed/box/layout/pseudo/rules/accessibility/source con provenienza e limiti.',{
       ...target,target:string(350),snapshotId:string(),point:object({x:{type:'number',minimum:0},y:{type:'number',minimum:0}},['x','y']),
       facets:array(choice(['dom','computed','box','layout','pseudo','rules','accessibility','source']),8),properties:array(string(80),40),limit:integer(1,50)}));
-  if(features.modules.includes('diagnostic'))tools.push(definition('cortex_capture','Capture preventiva console/rete: start/stop/status/summary/list/detail. Nessun refetch. Body omessi senza acquisizione bounded.',{
+  if(features.modules.includes('diagnostic'))tools.push(definition('cortex_capture','Avvia prima delle azioni. Dopo stop usa list compact:true e operationId, poi detail per eventId. Payload e risposte richiedono permessi host separati. Streaming risposte può interrompere richieste.',{
     ...target,action:choice(['start','stop','status','summary','list','detail']),captureId:string(),eventId:string(),
     channels:array(choice(['network','console','websocket','download']),4),durationMs:integer(100,120000),
+    payloads:{type:'boolean'},bodies:{type:'boolean'},maxBodyBytes:integer(256,16384),headers:array(choice(['content-type','content-length','cache-control']),3),
+    compact:{type:'boolean'},errorsOnly:{type:'boolean'},
     maxEvents:integer(1,5000),maxBytes:integer(1024,4194304),cursor:string(),limit:integer(1,100),kind:choice(['network','console','websocket','download']),operationId:string()},['action'],mutating));
   if(features.modules.includes('evaluate'))tools.push(definition('cortex_evaluate','JavaScript browser opt-in host, potentially mutating. Target/epoch obbligatori. Timeout chiude target, stato unknown senza replay.',{
     ...target,pageId:string(),expectedDocumentEpoch:integer(1,2147483647),operationId:string(),code:string(32768),argumentJson:string(16384),timeout:integer(100,10000)},['pageId','expectedDocumentEpoch','operationId','code'],mutating));

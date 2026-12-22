@@ -5,7 +5,7 @@ import { createCortexMcpServer } from '../src/mcp/server.js';
 import { errorInfo } from '../src/core/cortex-utils.js';
 async function main() {
 if(process.argv.includes('--help')) {
-  process.stdout.write('Cortex MCP: node bin/cortex.mjs [--project <absolute-path>] [--profile base|visual|diagnostic|extended] [--allow-scripts] [--allow-debugger] [--allow-profiling]\nBrowser setup (separate): npm run browser:install\n');
+  process.stdout.write('Cortex MCP: node bin/cortex.mjs [--project <absolute-path>] [--profile base|visual|diagnostic|extended] [--allow-scripts] [--isolate-scripts] [--allow-request-bodies] [--allow-response-bodies] [--allow-debugger] [--allow-profiling]\nBrowser setup (separate): npm run browser:install\n');
 } else {
   const args=process.argv.slice(2);
   const options={config:{},policy:{}};let valid=true;
@@ -15,6 +15,9 @@ if(process.argv.includes('--help')) {
       const value=args[++index];if(!value||value.startsWith('--')){valid=false;break;}
       if(flag==='--project')options.projectPath=value;else options.config.toolProfile=value;
     }else if(flag==='--allow-scripts')options.policy.allowScripts=true;
+    else if(flag==='--isolate-scripts')options.policy.isolateScripts=true;
+    else if(flag==='--allow-response-bodies')options.policy.allowResponseBodies=true;
+    else if(flag==='--allow-request-bodies')options.policy.allowRequestBodies=true;
     else if(flag==='--allow-debugger')options.policy.allowDebugger=true;
     else if(flag==='--allow-profiling')options.policy.allowTrace=true;
     else {valid=false;break;}

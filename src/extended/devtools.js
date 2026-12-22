@@ -1,3 +1,4 @@
+/* global setTimeout, clearTimeout, localStorage, sessionStorage, structuredClone */
 import { domainError } from './contracts.js';
 import { safeUrl } from '../core/cortex-utils.js';
 
@@ -40,9 +41,23 @@ export class Devtools {
     if(action==='capabilities')return {backend:'chromium',metrics:true,heapUsage:true,storage:'counts-only',coverage:'execution-summary',
       debugger:this.features.allowDebugger?'lease-auto-resume':'host-disabled',trace:this.features.allowTrace?'target-performance-timeline':'host-disabled',
       unsupported:['arbitrary-CDP','heap-snapshot','browser-wide-trace','storage-values','breakpoints','source-map-debugger','fidelity-cache-serviceworkers-mode']};
-    if(action==='storage')return doc.evaluate(()=>{
-      const count=storage=>{try{return {state:'available',entries:storage.length,values:'omitted-policy',keys:'omitted-policy'};}catch{return {state:'unavailable-error'};}};
-      return {localStorage:count(localStorage),sessionStorage:count(sessionStorage),cookies:{state:'omitted-policy'},indexedDB:{state:'unsupported'}};
+    if(action==='storage')return doc.evaluate(async()=>{
+      const count=get=>{try{return {state:'available',entries:get().length,values:'omitted-policy',keys:'omitted-policy'};}catch{return {state:'unavailable-error'};}};
+      const inventory=async get=>{
+        let timer;
+        try {
+          const task=get();
+          if(!task)return {state:'unsupported'};
+          return await Promise.race([task.then(items=>({state:'available',count:items.length})),
+            new Promise(resolve=>{timer=setTimeout(()=>resolve({state:'timeout'}),300);})]);
+        }catch{return {state:'unavailable-error'};}
+        finally{clearTimeout(timer);}
+      };
+      const [cacheStorage,indexedDB]=await Promise.all([
+        inventory(()=>globalThis.caches?.keys()),inventory(()=>globalThis.indexedDB?.databases?.())
+      ]);
+      return {localStorage:count(()=>localStorage),sessionStorage:count(()=>sessionStorage),cookies:{state:'omitted-policy'},
+        cacheStorage,indexedDB,httpCache:'disabled-by-routing',serviceWorkers:'blocked'};
     });
     if(['pause','resume'].includes(action)&&!this.features.allowDebugger)throw domainError('PolicyDenied','Debugger non autorizzato dall’host.');
     if(['trace-start','trace-stop','coverage-start','coverage-stop'].includes(action)&&!this.features.allowTrace)throw domainError('PolicyDenied','Profiling non autorizzato dall’host.');

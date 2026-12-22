@@ -31,7 +31,7 @@ try {
   assert.ok(shipped.includes('src/artifacts/screenshots.js'));
   for(const filename of shipped){
     assert.doesNotMatch(filename,/^(?:artifacts|profiles|test|node_modules)\//);
-    assert.doesNotMatch(filename,/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$)|^docs\/(?:analisi-|implementation-report|evolution-results|review-fixes|positioning|release-review)/);
+    assert.doesNotMatch(filename,/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$)|^docs\/(?:analisi-|implementation-report|evolution-results|review-fixes|positioning|release-review|live-validation|optimization-journal|performance-|agent-efficiency)/);
   }
   const destination=path.join(temp,'consumer');await fs.mkdir(destination);
   await command(['install','--ignore-scripts','--no-audit','--no-fund','--package-lock=false','--prefix',destination,path.join(temp,packed[0].filename)],temp);
@@ -52,6 +52,8 @@ try {
   const env=Object.fromEntries(Object.entries(process.env).filter(([key,value])=>typeof value==='string'&&!/SOPHIA|CORTEX|BROWSER_|ALLOWED_|NODE_PATH/.test(key)));
   const browserCache=await fs.realpath(process.env.PLAYWRIGHT_BROWSERS_PATH || (process.platform==='win32'?path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'ms-playwright'):process.platform==='darwin'?path.join(os.homedir(),'Library','Caches','ms-playwright'):path.join(process.env.XDG_CACHE_HOME||path.join(os.homedir(),'.cache'),'ms-playwright')));
   const permissionArgs=['--permission','--allow-fs-read='+temp,'--allow-fs-read='+browserCache,'--allow-fs-write='+temp,'--allow-child-process'];
+  // Node 26 gates networking too; the runtime still enforces exact origins.
+  if(process.allowedNodeEnvironmentFlags.has('--allow-net'))permissionArgs.push('--allow-net');
   // Prove source is inaccessible to the Node process, without changing either checkout.
   const probe=await new Promise((resolve,reject)=>{const child=spawn(process.execPath,[...permissionArgs,'-e',"try { require('node:fs').readFileSync(process.argv[1]); process.exit(2); } catch(e) { process.exit(e.code==='ERR_ACCESS_DENIED'?0:3); }",path.join(root,'package.json')],{cwd:temp,stdio:'ignore',windowsHide:true});child.once('error',reject);child.once('exit',resolve);});
   assert.equal(probe,0,'source checkout must be inaccessible');

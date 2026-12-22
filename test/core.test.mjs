@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { createCortexProxy } from '../src/core/cortex-proxy.js';
+import { createCortexProxy, idleLimitMs } from '../src/core/cortex-proxy.js';
+import { createServer, request as httpRequest } from 'node:http';
 import { createCortex, createCortexEngine } from '../src/core/cortex.js';
 import { permitted, sensitive, result } from '../src/core/cortex-utils.js';
 test('origin esatto, niente sottodomini o protocolli alternativi',()=>{
@@ -15,6 +16,8 @@ test('guardia operazioni sensibili',()=>{
  assert.equal(sensitive('Elimina utente'),true);
  assert.equal(sensitive('Invia email'),true);
  assert.equal(sensitive('Salva'),false);
+ for(const label of ['Rimuovi','Rimuovere riga','Inviare','Pagare ora','Approvare','Pubblicare','Svuota carrello','Conferma eliminazione','Cancellazione'])assert.equal(sensitive(label),true,label);
+ for(const label of ['Metodo di pagamento','Data invio','Annulla','Approvati','Pubblicazioni'])assert.equal(sensitive(label),false,label);
 });
 test('output minimo',()=>assert.equal(result({ok:true}).content[0].text,'{"ok":true}'));
 
@@ -69,6 +72,93 @@ test('validazione piani identica con o senza sessionId, prima del browser',async
   for(const data of [plain,isolated]) {assert.equal(data.phase,'validation');assert.equal(data.completed,0);assert.equal(data.failedAt,2);assert.match(data.error.message,/arguments\.steps\[1\]\.fields\[0\]\.maxLength \(1\.\.500\)/);}
   assert.deepEqual(isolated.error,plain.error);assert.equal(starts,0);
  } finally {await broker.close();}
+});
+
+test('diagnostica validazione: percorso e vincolo senza valori o chiavi sconosciute, prima del browser',async()=>{
+ const secret='fixture-private-credential';let starts=0;
+ const broker=createCortex({getSession:async()=>{starts++;throw Error('must not start');},selectPage:()=>{},screenshotPath:()=>'',captureScreenshot:async()=>{}});
+ const cases=[
+  ['cortex_run',{},'arguments.steps','obbligatorio'],
+  ['cortex_run',{steps:secret},'arguments.steps','array'],
+  ['cortex_run',{steps:[null]},'arguments.steps[0]','object'],
+  ['cortex_run',{steps:[{op:secret}]},'arguments.steps[0].op','fill'],
+  ['cortex_run',{steps:[{op:'fill',target:'#name',value:[secret]}]},'arguments.steps[0].value','string'],
+  ['cortex_run',{steps:[{op:'expect_count',target:'tbody tr',count:secret}]},'arguments.steps[0].count','integer'],
+  ['cortex_run',{steps:[{op:'fill',target:'#name',value:secret.repeat(100)}]},'arguments.steps[0].value','2000'],
+  ['cortex_run',{steps:[{op:'extract',target:'tbody tr',fields:[{name:'invalid name'}]}]},'arguments.steps[0].fields[0].name','formato richiesto'],
+  ['cortex_run',{steps:[{op:'fill',[secret]:secret}]},'arguments.steps[0]','campi ammessi'],
+  ['cortex_run',{steps:[],[secret]:secret},'arguments','rimuovere'],
+  ['cortex_peek',{limit:0},'arguments.limit','1..100'],
+  ['cortex_open',{},'arguments.url','obbligatorio']
+ ];
+ try {
+  for(const [tool,args,location,hint] of cases) {
+   const plain=(await broker.call(tool,args)).structuredContent;
+   const isolated=(await broker.call(tool,{...args,sessionId:'unknown-validation-id'})).structuredContent;
+   for(const body of [plain,isolated]){assert.equal(body.ok,false);assert.ok(body.error.message.includes(location));assert.ok(body.error.message.includes(hint));assert.ok(!JSON.stringify(body).includes(secret));}
+   assert.deepEqual(plain.error,isolated.error);
+  }
+  assert.equal(starts,0);
+ }finally{await broker.close();}
+});
+
+test('proxy: un solo listener di tracciamento per socket HTTP riutilizzato',{timeout:10000},async()=>{
+ const http=await import('node:http');
+ const server=http.createServer((req,res)=>res.end('ok'));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const port=server.address().port,origin='http://127.0.0.1:'+port;
+ const seen=new Map();
+ const onFree=socket=>{
+  if(socket.remotePort!==port)return;
+  if(!seen.has(socket))seen.set(socket,[]);
+  seen.get(socket).push(socket.listenerCount('close'));
+ };
+ let proxy;
+ try{
+  proxy=await createCortexProxy();proxy.setPolicy(true,[origin]);
+  http.globalAgent.on('free',onFree);
+  for(let i=0;i<30;i++)await new Promise((resolve,reject)=>{
+   http.get(proxy.proxy.server,{path:origin+'/',headers:{host:'127.0.0.1:'+port}},response=>{
+    response.on('error',reject);response.on('end',resolve);response.resume();
+   }).on('error',reject);
+  });
+  assert.ok([...seen.values()].some(counts=>counts.length>1),'socket keep-alive non riutilizzato');
+  for(const counts of seen.values())assert.equal(new Set(counts).size,1);
+ }finally{
+  http.globalAgent.off('free',onFree);await proxy?.close();
+  await new Promise(resolve=>server.close(resolve));
+ }
+});
+
+test('proxy: risposta troncata segnalata subito, trasferimento fermo chiuso dopo idleMs',{timeout:10000},async()=>{
+ assert.ok(idleLimitMs>=120000,'slow reports must outlive a single step');
+ const peers=new Set();
+ const upstream=createServer((request,response)=>{
+  if(request.url==='/silent')return;
+  response.writeHead(200,{'Content-Length':5000});response.write('parziale');
+  if(request.url==='/truncated')setImmediate(()=>response.socket.destroy());
+ });
+ upstream.on('connection',socket=>{peers.add(socket);socket.on('error',()=>{});});
+ await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+upstream.address().port;
+ const open=async(url,options)=>{
+  const proxy=await createCortexProxy(undefined,options);
+  try {
+   const {port}=new URL(proxy.proxy.server);
+   return await new Promise(resolve=>{
+    const request=httpRequest({host:'127.0.0.1',port,path:origin+url,agent:false},response=>{
+     response.on('error',()=>{});response.resume();response.once('close',()=>resolve(response.complete?response.statusCode:'interrotta'));
+    });
+    request.on('error',()=>resolve('interrotta'));request.end();
+   });
+  } finally {await proxy.close();}
+ };
+ try {
+  // With the default five minute limit only the propagated close can end this.
+  assert.equal(await open('/truncated'),'interrotta');
+  assert.equal(await open('/stalled',{idleMs:60}),'interrotta');
+  assert.ok([502,'interrotta'].includes(await open('/silent',{idleMs:60})));
+ } finally {for(const socket of peers)socket.destroy();await new Promise(resolve=>upstream.close(resolve));}
 });
 
 test('proxy: revoca stream HTTP e handshake pendenti preservando origin autorizzati',{timeout:10000},async()=>{
@@ -285,7 +375,7 @@ function sessionBrokerDefinitions() {
  ];
 }
 
-function sessionBrokerHarness(limits={}) {
+function sessionBrokerHarness(limits={},engineOptions={}) {
  const state={engines:[],hostRequests:[],rootSelectCalls:[],browsers:[],events:[],definitions:sessionBrokerDefinitions(),onCall:null};
  const newRoot=()=>{
   const browser=new SessionBrokerFakeBrowser(),context=new SessionBrokerFakeContext(browser,{legacyRoot:true});
@@ -323,6 +413,7 @@ function sessionBrokerHarness(limits={}) {
  };
  state.definitionsSnapshot=JSON.stringify(state.definitions);
  state.broker=createCortexSessionBroker({
+  ...engineOptions,
   getSession:async launch=>{
    state.hostRequests.push(launch);
    if(!state.root.browser.isConnected())newRoot();
@@ -340,6 +431,44 @@ const sessionBrokerOpen=(broker,extra={})=>broker.call('cortex_open',{url:'https
 const sessionBrokerDeferred=()=>{
  let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};
 };
+
+test('session broker: dedicated sessions do not initialize a shared browser',async()=>{
+ const owners=[];
+ const state=sessionBrokerHarness({}, {features:{isolateScripts:true},createIsolatedSession:async launch=>{
+  const browser=new SessionBrokerFakeBrowser(),context=await browser.newContext({proxy:launch.proxy,serviceWorkers:'block'}),page=await context.newPage();
+  const owner={browser,context,page,freshPage:true,close:()=>browser.close(),terminate:async()=>{await browser.close();return true;}};
+  owners.push(owner);return owner;
+ }});
+ try {
+  const first=sessionBrokerBody(await sessionBrokerOpen(state.broker));
+  const second=sessionBrokerBody(await sessionBrokerOpen(state.broker));
+  assert.equal(first.ok,true);assert.equal(second.ok,true);
+  assert.equal(state.hostRequests.length,0);assert.equal(state.engines[0].prepareArgs.length,0);
+  assert.equal(owners.length,2);assert.notStrictEqual(owners[0].browser,owners[1].browser);
+  assert.strictEqual(owners[0].context.options.proxy,state.engines[1].issuedProxies[0]);
+  assert.equal(sessionBrokerBody(await state.broker.call('cortex_debug',{sessionId:first.sessionId,closeSession:true})).closed,true);
+  assert.equal(owners[0].browser.isConnected(),false);assert.equal(owners[1].browser.isConnected(),true);
+  assert.equal(sessionBrokerBody(await state.broker.call('cortex_peek',{sessionId:second.sessionId})).ok,true);
+  assert.equal(sessionBrokerBody(await state.broker.call('cortex_open',{url:'https://allowed.test/shared'})).engine,0);
+  assert.equal(state.hostRequests.length,1,'shared browser is initialized only when requested');
+ }finally {await state.broker.close();}
+ assert.equal(owners.every(owner=>!owner.browser.isConnected()),true);
+});
+
+test('session broker: failed dedicated launch releases its slot without a shared fallback',async()=>{
+ let attempts=0;
+ const state=sessionBrokerHarness({maxSessions:1},{features:{isolateScripts:true},createIsolatedSession:async()=>{
+  if(++attempts===1)throw new Error('dedicated launch failed');
+  const browser=new SessionBrokerFakeBrowser(),context=await browser.newContext({}),page=await context.newPage();
+  return {browser,context,page,close:()=>browser.close()};
+ }});
+ try {
+  assert.equal((await sessionBrokerOpen(state.broker)).isError,true);
+  const next=sessionBrokerBody(await sessionBrokerOpen(state.broker));
+  assert.equal(next.ok,true);assert.equal(attempts,2);
+  assert.equal(state.hostRequests.length,0);assert.equal(state.engines[0].prepareArgs.length,0);
+ }finally {await state.broker.close();}
+});
 
 test('session broker: ID, cookie/proxy isolation, default and popup ownership',async()=>{
  const state=sessionBrokerHarness();
@@ -488,6 +617,32 @@ test('session broker: failed creation cleans its slot, explicit/external close n
   assert.equal(reopened.ok,true);assert.notEqual(reopened.sessionId,beforeHibernate.sessionId);
   assert.notStrictEqual(state.root.browser,oldBrowser);assert.equal(state.engines[0].prepareArgs.length,2);
  } finally {await state.broker.close();}
+});
+
+test('session broker: isolated sessions run in parallel, one session stays ordered, expiry skips busy sessions',{timeout:5000},async()=>{
+ let clock=0;const state=sessionBrokerHarness({now:()=>clock,ttlMs:100}),release=sessionBrokerDeferred(),started=sessionBrokerDeferred(),pending=[];
+ try {
+  const ids=[];
+  for(let n=0;n<3;n++)ids.push(sessionBrokerBody(await sessionBrokerOpen(state.broker)).sessionId);
+  const order=[];
+  state.onCall=async({engine,args})=>{
+   order.push(engine.index+':'+(args.query??''));
+   if(args.query==='held'){started.resolve();await release.promise;order.push('released');}
+  };
+  const peek=(index,query)=>state.broker.call('cortex_peek',{sessionId:ids[index],query});
+  pending.push(peek(0,'held'));await started.promise;pending.push(peek(0,'after'));
+  assert.equal(sessionBrokerBody(await peek(1,'free')).ok,true,'another session does not wait');
+  assert.deepEqual(order,['1:held','2:free']);
+  // The held call outlives the TTL: both other lanes expire idle sessions once.
+  clock=500;
+  const late=await Promise.all([peek(1,'late'),peek(2,'late')]);
+  assert.ok(late.every(response=>sessionBrokerBody(response).error.kind==='SessionClosed'));
+  assert.deepEqual(state.engines.map(engine=>engine.closeCalls),[0,0,1,1]);
+  assert.equal(state.engines[1].lastSession.context.closed,false,'a running session never expires');
+  release.resolve();const outcomes=await Promise.all(pending);
+  assert.ok(outcomes.every(response=>sessionBrokerBody(response).ok));
+  assert.deepEqual(order,['1:held','2:free','released','1:after']);
+ } finally {release.resolve();await Promise.allSettled(pending);await state.broker.close();}
 });
 
 test('session broker: Cortex and legacy share one queue; legacy suspends only the default inside its lock',{timeout:5000},async()=>{

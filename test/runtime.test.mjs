@@ -7,6 +7,73 @@ import { createConfigResolver } from '../src/config/resolve.js';
 import { createCortexRuntime } from '../src/index.js';
 import { createPlaywrightProvider } from '../src/browser/playwright-provider.js';
 import { captureScreenshot } from '../src/artifacts/screenshots.js';
+import { EventEmitter } from 'node:events';
+import { armResponse, waitReady } from '../src/core/ajax.js';
+
+test('AJAX: waiter armato prima dell azione e listener rimossi su cancel/timeout',async()=>{
+  const page=new EventEmitter(),wait=armResponse(page,{url:'https://allowed.test/api',method:'POST',status:201},500);
+  page.emit('response',{url:()=> 'https://allowed.test/api',request:()=>({method:()=> 'POST'}),status:()=>201});await wait.promise;
+  assert.equal(page.listenerCount('response'),0);
+  const cancelled=armResponse(page,{url:'x'},10);cancelled.cancel();await cancelled.promise;assert.equal(page.listenerCount('close'),0);
+  const timeout=armResponse(page,{url:'x'},10);await assert.rejects(timeout.promise,{name:'TimeoutError'});assert.equal(page.listenerCount('response'),0);
+});
+
+test('AJAX: quiete richiede DOM e rete pronti; timeout senza attese fisse lunghe',async()=>{
+  let observations=0,pending=true;
+  const release=setTimeout(()=>{pending=false;},30);
+  try {await waitReady({evaluate:async()=>{assert.equal(pending,false);return ++observations>1;}},{quietMs:0},()=>pending,300);}finally{clearTimeout(release);}
+  assert.equal(observations,2);
+  await assert.rejects(waitReady({evaluate:async()=>false},{quietMs:0},()=>0,40),{name:'TimeoutError'});
+});
+
+test('AJAX: un burst concluso tra letture resetta la quiete; DOM tardivo non supera il deadline',async()=>{
+  let reads=0,revision=0,lastActivity=0;
+  const quietMs=60;
+  await waitReady({evaluate:async()=>{
+    if(++reads===2){revision+=2;lastActivity=performance.now();}
+    return true;
+  }},{quietMs},()=>0,1000,()=>revision);
+  assert.ok(performance.now()-lastActivity>=quietMs,'even a completed burst must restart the full quiet interval');
+  await assert.rejects(waitReady({evaluate:async()=>{
+    await new Promise(resolve=>setTimeout(resolve,40));return true;
+  }},{quietMs:0},()=>0,10),{name:'TimeoutError'});
+});
+
+test('provider: bootstrap isolato non crea contesto o pagina root; root resta lazy e compatibile',async()=>{
+  let contexts=0,pages=0,closed=0;
+  const page={isClosed:()=>false,once(){}};
+  const context={on(){},pages:()=>[],newPage:async()=>{pages++;return page;}};
+  const browser={isConnected:()=>true,newContext:async()=>{contexts++;return context;},close:async()=>{closed++;}};
+  const provider=createPlaywrightProvider({loadChromium:async()=>({launch:async()=>browser})});
+  try {
+    const only=await provider.getBrowserSession({headless:true});assert.equal(only.browser,browser);assert.equal(only.page,null);assert.equal(contexts,0);assert.equal(pages,0);
+    const root=await provider.getSession({headless:true});assert.equal(root.page,page);assert.equal(root.freshPage,true);assert.equal(contexts,1);assert.equal(pages,1);
+    assert.equal((await provider.getSession({headless:true})).freshPage,false);assert.equal(contexts,1);assert.equal(pages,1);
+  }finally{await provider.close();assert.equal(closed,1);}
+});
+
+test('provider: oltre tre pagine chiude il popup più vecchio, mai la pagina principale',async()=>{
+  const context=new EventEmitter(),closed=[],pages=[];context.pages=()=>pages.filter(page=>!page.closed);
+  const add=id=>{const page=new EventEmitter();Object.assign(page,{id,closed:false,isClosed:()=>page.closed,close:async()=>{page.closed=true;closed.push(id);}});pages.push(page);context.emit('page',page);return page;};
+  context.newPage=async()=>add('main');
+  const browser={isConnected:()=>true,newContext:async()=>context,close:async()=>{}};
+  const provider=createPlaywrightProvider({loadChromium:async()=>({launch:async()=>browser})});
+  try {await provider.getSession({headless:true});for(const id of ['a','b','c','d'])add(id);assert.deepEqual(closed,['a','b']);}
+  finally {await provider.close();}
+});
+
+test('preflight: diagnostica senza avvio browser e senza esporre .env o concedere origin',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'cortex-doctor-'));let launches=0;
+  const runtime=createCortexRuntime({env:{},browserProvider:{getSession:async()=>{launches++;throw Error();},selectPage(){},close:async()=>{}}});
+  try {
+    const check=async()=> (await runtime.call('cortex_debug',{preflight:true,project_path:root,url:'https://allowed.test/login?token=fixture-secret'})).structuredContent.preflight;
+    const missing=await check();assert.equal(missing.ready,false);assert.match(missing.checks[0].hint,/CORTEX_ALLOWED_ORIGINS=https:\/\/allowed.test/);
+    await fs.writeFile(path.join(root,'.env'),'CORTEX_ALLOWED_ORIGINS=https://allowed.test\nPASSWORD=fixture-secret\n');
+    const valid=await check();assert.equal(valid.ready,true);assert.equal(valid.tools.length,4);assert.equal(valid.permissions.scripts,false);assert.doesNotMatch(JSON.stringify(valid),/fixture-secret/);
+    const denied=await runtime.call('cortex_debug',{preflight:true,project_path:root,url:'https://denied.test/'});assert.equal(denied.structuredContent.preflight.ready,false);
+    assert.equal(launches,0);
+  }finally{await runtime.close();await fs.rm(root,{recursive:true,force:true});}
+});
 
 test('config: project overrides bootstrap; ceiling, relative paths and filesystem roots',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'cortex-config-'));

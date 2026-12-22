@@ -16,14 +16,24 @@
     "bin",
     "src",
     "README.md",
+    "README.it.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
+    "THIRD_PARTY_NOTICES.it.md",
     "docs/configuration.md",
+    "docs/configuration.it.md",
     "docs/embedding.md",
+    "docs/embedding.it.md",
     "docs/security.md",
+    "docs/security.it.md",
     "docs/compatibility.md",
+    "docs/compatibility.it.md",
     "docs/evolution.md",
+    "docs/evolution.it.md",
+    "docs/improvements.md",
+    "docs/improvements.it.md",
     "docs/licensing.md",
+    "docs/licensing.it.md",
     "examples"
   ],
   "scripts": {
@@ -37,7 +47,7 @@
     "browser:install": "playwright install chromium"
   },
   "engines": {
-    "node": ">=24.22.1 <25",
+    "node": ">=24.22.1 <25 || >=26.13.0 <27",
     "npm": ">=11.19.1"
   },
   "dependencies": {
