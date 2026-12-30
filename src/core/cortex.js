@@ -668,8 +668,10 @@ export function createCortexEngine({getSession,getBrowserSession,selectPage,scre
     const early=[],opening=new Map();arriving.set(session.context,opening);
     // Such a tab is already loading, though nothing announces it yet.
     session.context.on('request',request=>{if(request.isNavigationRequest())try {request.frame();}catch {opening.set(request,performance.now());}});
-    session.context.on('response',response=>opening.delete(response.request()));
-    session.context.on('requestfailed',request=>opening.delete(request));
+    // Once answered it still counts until the tab is announced, a moment later.
+    const settling=new Set();
+    session.context.on('response',response=>{const request=response.request();if(!opening.has(request))return;try {request.frame();opening.delete(request);}catch {settling.add(request);}});
+    session.context.on('requestfailed',request=>{opening.delete(request);settling.delete(request);});
     const arrived=(request,status)=>{
       if(!request.isNavigationRequest())return;
       try {request.frame();}catch {early.push({url:request.url(),method:request.method(),status,at:performance.now()});if(early.length>20)early.shift();}
@@ -677,6 +679,7 @@ export function createCortexEngine({getSession,getBrowserSession,selectPage,scre
     session.context.on('response',response=>{if(response.status()>=400)arrived(response.request(),response.status());});
     session.context.on('requestfailed',request=>{if(request.failure()?.errorText!=='net::ERR_ABORTED')arrived(request);});
     session.context.on('page',p=>{
+      for(const request of settling)try {if(request.frame().page()===p){opening.delete(request);settling.delete(request);}}catch {/* another tab */}
       // Newer browsers announce the tab before its address is known.
       const url=p.url().split('#')[0],index=early.findIndex(entry=>performance.now()-entry.at<10000&&(entry.url.split('#')[0]===url||!url&&early.length===1||!entry.status&&/^chrome-error:/.test(url)));
       if(index>=0) {
@@ -984,6 +987,7 @@ export function createCortexEngine({getSession,getBrowserSession,selectPage,scre
       for(const page of pages)for(const [kind,total] of histories.get(page)?.issues(from(page))??[])found[kind]=(found[kind]??0)+total;
       if(op==='errors') {
         const lines=new Map();let omitted=0;
+        for(const page of batch.pages)pages.add(page);
         await Promise.race([Promise.all([...pages].map(page=>histories.get(page)?.checked())),sleep(1000)]);
         for(const page of pages) {
           const history=histories.get(page),since=from(page);if(!history)continue;
