@@ -428,9 +428,16 @@ async function execute(p,s,allowDestructive,timeout,describeMatches,describeMiss
       // The batch continues in the tab opened by the link, unless a handler of
       // the page replaces the default behaviour.
       const owner=typeof p.page==='function'?p.page():p;
-      const opened=owner.waitForEvent('popup',{timeout:Math.min(1000,t())}).catch(()=>null);
+      const seen=await (await pressed()).evaluateHandle(e=>{const state={};e.ownerDocument.defaultView.addEventListener('click',event=>{state.event=event;},{capture:true,once:true});return state;}).catch(()=>null);
+      const opened=owner.waitForEvent('popup',{timeout:t()}).catch(()=>null);
       await pressOn();
-      await (await opened)?.waitForLoadState('domcontentloaded',{timeout:t()});
+      // A slow computer can announce the tab late: a short wait is enough only
+      // when the page held the link back.
+      const held=await Promise.race([seen?.evaluate(state=>state.event?.defaultPrevented!==false).catch(()=>false),opened.then(()=>false)]);
+      seen?.dispose().catch(()=>{});
+      let limit;const late=new Promise(resolve=>{limit=setTimeout(resolve,Math.min(held?1000:5000,t()),null);});
+      const tab=await Promise.race([opened,late]);clearTimeout(limit);
+      await tab?.waitForLoadState('domcontentloaded',{timeout:t()});
     } else await pressOn();
   } else if (s.op === 'fill') {
     await typing(p,actor,s.value,t,()=>actor.fill(s.value || '',{timeout:t()}));

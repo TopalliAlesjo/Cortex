@@ -54,7 +54,7 @@ const layoutPage=`<!doctype html><header><a href="/other">Fatture</a></header><m
 <button id="stack" onclick="document.body.insertAdjacentHTML('beforeend',layers.innerHTML+chat.innerHTML)">Finestre</button><template id="chat"><div role="dialog" style="position:fixed;bottom:0;right:0;width:90px;height:60px;z-index:2000"><button>Chat</button></div></template><template id="layers">${modal('m2',1060,'Sopra')+modal('m1',1050,'Sotto')}</template>
 <div id="box" style="height:60px;width:150px;overflow:auto"><div style="height:300px"></div><a id="wrapped" href="#x" onclick="log.textContent='a capo'">Collegamento lungo che continua su più righe</a></div>
 <iframe id="small" src="/wrap" style="width:150px;height:60px"></iframe>
-<a id="tab" href="/other" target="_blank">Scheda</a><x-card></x-card><script>customElements.define('x-card',class extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<div><button>Ombra</button><x-in></x-in></div>';}});customElements.define('x-in',class extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<button>Interna</button>';}});</script><a id="go" href="/other">Vai</a><button id="outside" onclick="window.open('http://localhost:1/x')">Esterno</button><button id="script" onclick="window.open('/other')">Script</button><a id="kept" href="/other" target="_blank" onclick="log.textContent='gestito';return false">Interno</a></main>`;
+<a id="tab" href="/other" target="_blank">Scheda</a><a id="slowtab" href="/other" target="_blank" onclick="const end=performance.now()+1500;while(performance.now()<end);">Lenta</a><a id="notab" href="/other" target="_blank" onclick="event.preventDefault()">Trattenuta</a><x-card></x-card><script>customElements.define('x-card',class extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<div><button>Ombra</button><x-in></x-in></div>';}});customElements.define('x-in',class extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<button>Interna</button>';}});</script><a id="go" href="/other">Vai</a><button id="outside" onclick="window.open('http://localhost:1/x')">Esterno</button><button id="script" onclick="window.open('/other')">Script</button><a id="kept" href="/other" target="_blank" onclick="log.textContent='gestito';return false">Interno</a></main>`;
 let served=0;
 let twins=0;
 let archived=false;
@@ -337,6 +337,9 @@ try {
     assert.equal(opened.newPage,true);assert.match(opened.url,/other$/);await run([{op:'expect_visible',target:'text:Altra'},{op:'close'}]);
     const tab=await run([{op:'click',target:'#tab'},{op:'expect_visible',target:'text:Altra'}]);assert.match(tab.url,/other$/);
     await run([{op:'close'},text('gestito')]);
+    // A slow page opens its tab late; a link held back by the page costs no such wait.
+    assert.match((await run([{op:'click',target:'#slowtab'},{op:'expect_visible',target:'text:Altra'}])).url,/other$/);await run([{op:'close'}]);
+    const heldAt=performance.now();await run([{op:'click',target:'#notab'},text('gestito')]);assert.ok(performance.now()-heldAt<2500);
     assert.match((await run([{op:'click',target:'#outside'},{...text('mai'),timeout:1500}],false)).error.message,/origin non consentito/);
     await runtime.call('cortex_open',{sessionId,url:origin+'/layout'});await run([{op:'click',target:'#stack'}]);
     assert.deepEqual(await names({}),['Sopra']);
