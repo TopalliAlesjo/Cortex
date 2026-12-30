@@ -20,6 +20,27 @@
 
 - Nelle tabelle annidate vale la riga più interna che contiene il testo. Una riga di layout esterna non rende utilizzabili i pulsanti degli altri record.
 
+### Step testuali, apertura e risposte compatte
+
+`steps` accetta testo al posto degli oggetti, anche insieme nello stesso batch: `op target := valore`. Il primo ` := ` separa il valore, che resta letterale. `click a @row Mario Rossi` equivale a `withinRow`. Usare gli oggetti per `each`, `extract` con `fields`, `mock` e le opzioni che il testo non copre.
+
+| Testo | Oggetto |
+|---|---|
+| `fill label:Nome := Anna` | `{"op":"fill","target":"label:Nome","value":"Anna"}` |
+| `expect #esito := Salvato` | `{"op":"expect_text","target":"#esito","value":"Salvato"}` |
+| `expect_count tr := 3` | `{"op":"expect_count","target":"tr","count":3}` |
+| `expect_attribute #a := data-x=1` | `{"op":"expect_attribute","target":"#a","name":"data-x","value":"1"}` |
+
+- `cortex_run` con `url` apre la pagina ed esegue gli step in una sola chiamata. Dopo un redirect la risposta riporta la `url` finale; se il server risponde con un errore, `status`, anche quando uno step fallisce.
+- `cortex_open` con `list:true` apre ed elenca controlli e tabelle, una riga ciascuno; `query` filtra l'elenco. `cortex_peek` con `mode:"list"` fa lo stesso sulla pagina corrente.
+- `read` attende almeno un elemento visibile in tutto il documento e ne restituisce il testo visibile. Le tabelle diventano una riga di testo per record, con le celle separate da tab. Legge al massimo 100 elementi se non indicato altro e 2000 caratteri ciascuno: `nextOffset` e `truncated` segnalano il resto. Non restituisce mai i valori dei campi.
+- `errors` attende le richieste in corso, comprese immagini e script fino a 3 secondi, e 100 ms senza attività, a meno che un assert inizialmente falso abbia già confermato l'ultima azione. Poi elenca quelle fallite con stato, metodo e percorso (mai la query string), raggruppate se uguali, insieme agli errori di pagina e console. `errors all` copre tutta la vita della pagina. Chiamato da solo parte dall'ultimo elenco, così comprende ciò che è fallito tra due chiamate; dopo un'azione dello stesso batch, le richieste fallite prima vengono solo contate. A differenza di `expect_no_errors` non ferma il batch.
+- Le risposte di cui la pagina non legge il corpo, per esempio `if((await fetch(url)).ok)`, non bloccano nulla: Cortex chiede alla pagina quali corpi sta leggendo. Una risposta in lettura viene attesa fino alla fine, anche se lenta e anche se nel frattempo la pagina mostra altro.
+- Dopo un'apertura o un'azione la prima lettura attende fino a 50 ms una prima modifica, a meno che un assert l'abbia già vista o il browser segnali che la pagina non ha nulla da fare a breve: entro 14 ms (circa un fotogramma) dopo un'apertura, 30 ms dopo un'azione. Per attendere un risultato preciso usare `expect`.
+- Se le letture esauriscono il budget prima dell'ultimo step, il batch si ferma senza errore e `remainingSteps` indica quanti step non sono stati eseguiti. Un `each` fermato fra due elementi è in `partialStep`: se legge soltanto va ripetuto con `offset` uguale al suo `nextOffset`. Se esegue anche azioni, `done` dice quanti elementi sono finiti: verificare quali restano, perché le azioni possono aver cambiato l'elenco.
+- Con `url`, gli step `mock` e `dialog` all'inizio del batch valgono già per l'apertura. `offline` vale dopo.
+- Via MCP questi elenchi e i batch fatti solo di step testuali rispondono con testo semplice: `N lines` prima di un risultato conta le righe che vengono dalla pagina. Gli errori restituiscono sempre il JSON completo. `runtime.call` restituisce sempre `structuredContent`.
+
 ### Operazioni di debug e test
 
 Sono step di cortex_run: nessun tool nuovo, quindi un flusso completo resta in una sola chiamata.
@@ -40,7 +61,7 @@ Sono step di cortex_run: nessun tool nuovo, quindi un flusso completo resta in u
 
 Un click su un link con `target=_blank` prosegue nella nuova scheda anche senza `popup:true`; `close` torna alla precedente. Per le finestre aperte da script indicare `popup:true`; se manca, l'errore riporta `newPage:true` e l'indirizzo della pagina, da cui la chiamata successiva prosegue.
 
-`frame` accetta iframe annidati separati da `>>>`, per esempio `#esterno >>> #interno`. Le risposte `text/event-stream` non bloccano le attese di rete.
+`frame` accetta iframe annidati separati da `>>>`, per esempio `#esterno >>> #interno`. Le risposte `text/event-stream` non bloccano le attese di rete. Nemmeno le risposte di cui la pagina non legge il corpo.
 
 Risposte ai dialoghi, mock e offline valgono solo per il batch che li dichiara e vengono rimossi alla fine, anche in caso di errore.
 
@@ -65,7 +86,7 @@ Risposte ai dialoghi, mock e offline valgono solo per il batch che li dichiara e
 - In each il controllo d'identità dell'elemento usa una sola chiamata al browser: 10 click passano da circa 500 a 130 ms.
 - wait_ready senza quietMs attende 100 ms di quiete, oppure 50 ms se dopo l'ultima azione è già passato traffico fetch/XHR. Se la pagina avvia richieste concatenate dopo una pausa più lunga, indicare quietMs o una condizione esplicita.
 - La libreria del browser viene caricata dopo la lettura del catalogo, prima della prima apertura. Nessun browser viene avviato in anticipo.
-- Il testo visibile che contiene "Cookie:" o "Authorization:" resta leggibile: vengono oscurati solo valori con forma di credenziale. Nei log vale ancora la regola fino a fine riga.
+- Il testo visibile che contiene "Cookie:" o "Authorization:" resta leggibile: vengono oscurati solo valori con forma di credenziale. Nei log vale ancora la regola fino a fine riga. Una credenziale digitata da Cortex resta nascosta ovunque finché il suo campo è in pagina, e sempre negli indirizzi delle richieste fallite. Quando il campo non c'è più, nel testo della pagina non vengono nascosti una parola fino a 10 lettere o un numero fino a 7 cifre: "demo" o "1234" cancellerebbero anche dati estranei.
 
 ## Catture e registro delle operazioni
 

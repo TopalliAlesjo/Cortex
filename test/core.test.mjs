@@ -45,7 +45,7 @@ test('policy CDP: attach/enable falliti possono essere riprovati e rilasciano le
  const previous=process.env.CORTEX_ALLOWED_ORIGINS;process.env.CORTEX_ALLOWED_ORIGINS='https://allowed.test';
  let attachments=0,detached=0;
  const context=new EventEmitter(),page=new EventEmitter();
- page.context=()=>context;page.url=()=> 'https://allowed.test';page.isClosed=()=>false;
+ page.context=()=>context;page.url=()=> 'https://allowed.test';page.isClosed=()=>false;page.addInitScript=async()=>{};page.frames=()=>[];
  context.pages=()=>[page];context.route=async()=>{};
  context.newCDPSession=async()=>{
   attachments++;

@@ -23,7 +23,7 @@ function redactPairs(text) {
   return text
     .replace(/https?:\/\/[^\s<>"']+/gi, value => safeUrl(value))
     .replace(/\b(?:Bearer\s+)[^\s,;]+/gi, 'Bearer [redacted]')
-    .replace(/\b(password|passwd|pwd|secret|token|access_token|refresh_token|api[_-]?key|session(?:id)?|phpsessid)\b["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s,;}\]]+)/gi, '$1=[redacted]');
+    .replace(/\b(password|passwd|pwd|secret|token|access_token|refresh_token|api[ _-]?key|session(?:id)?|phpsessid)\b["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s,;}\]]+)/gi, '$1=[redacted]');
 }
 // Text a user reads on the page. "Cookie: preferenze salvate" is content: only
 // values shaped like a credential are hidden, never the rest of the sentence.
@@ -34,7 +34,34 @@ export function redactVisible(value) {
     .replace(/\b((?:proxy-)?authorization)\b["']?\s*[:=]\s*(?:basic|bearer|digest|negotiate|token)\s+[^\s,;]+/gi,'$1=[redacted]')
     .replace(/\b((?:set-)?cookie)\b["']?\s*[:=]\s*[^\s;=]+=[^\s;]*(?:;\s*[^\s;=]+=[^\s;]*)*/gi,'$1=[redacted]'));
 }
-const secretKey=/(?:password|passwd|pwd|secret|token|api[_-]?key|authorization|cookie|session(?:[_-]?id)?|csrf|xsrf|private[_-]?key|credentials?|otp)(?:$|[.\[\]_-])/i;
+// A label ending in ":" in the previous cell hides a value as it would on one
+// line, except for an ordinary "Session: Morning" or "Token: 1200",
+// not shaped like an identifier. JSON is only rewritten.
+function redactLabelled(value,label='',gap=false) {
+  // The separator can open the cell of the value: "Password", ": abc".
+  const lead=value.match(/^\s*([:=])\s*(?=\S)/);
+  if(lead&&label&&!gap&&!/[:=]$/.test(label)) {
+    const rest=value.slice(lead[0].length),safe=redactLabelled(rest,label+lead[1]);
+    return safe===rest?redactVisible(value):`${lead[1]} ${safe}`;
+  }
+  const own=redactVisible(value),marks=text=>text.split('[redacted]').length;
+  // The next label is not the value of this one.
+  if(!own||(gap?/:$/:/^\p{L}[\p{L} ._-]*:$/u).test(own)||!/[:=]$/.test(label)||/^\W*token\s*[:=]$/i.test(label)&&!/\d{9}/.test(value)&&/^\s*(\d[\d.,' ]{0,14}(%|[€$£]| \p{L}{1,5})?|\p{Lu}{2,6})\s*$/u.test(value)||/\bsession\s*[:=]$/i.test(label)&&!/(?=\S*\d)(?=\S*[a-z])\S{6,}|\S{16,}|\d{6,}/i.test(value))return own;
+  // What is hidden already must not make the rest look clean.
+  const plain=value.split('[redacted]').join('x');
+  return marks(redactVisible(`${label} ${plain}`))>marks(redactVisible(label))+marks(redactVisible(plain))-1?'[redacted]':own;
+}
+// The cells of a row stay apart, but each one knows the label before it.
+export function redactRow(row,label) {
+  let gap=false;
+  return row.split('\t').map(cell=>{
+    const own=redactLabelled(cell,label,gap);
+    // The separator can have a cell of its own.
+    if(/^[:=]$/.test(cell)&&!gap)label=`${label??''}${cell}`;else if(cell)label=cell;gap=!cell;
+    return own;
+  }).join('\t');
+}
+const secretKey=/(?:password|passwd|pwd|secret|token|api[ _-]?key|authorization|cookie|session(?:[_-]?id)?|csrf|xsrf|private[_-]?key|credentials?|otp)(?:$|[.\[\]_-])/i;
 // Values here are detached JSON/browser-serializer data, never live page objects.
 export function redactData(value) {
   if(typeof value==='string')return redact(value);

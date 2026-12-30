@@ -35,6 +35,7 @@ try {
       const {tables,...expected}=JSON.parse(samples.controls);
       assert.equal(tables[0].domRows,rows);
       assert.equal(expected.controls.length,2);
+      expected.controls=expected.controls.map(({role,ariaRole,...control})=>({...control,role:ariaRole??role}));
       assert.deepEqual(JSON.parse(samples.actions),expected);
     }
     for(const [mode,values] of Object.entries(times)){

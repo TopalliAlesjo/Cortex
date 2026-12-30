@@ -166,7 +166,8 @@ export function createCortexSessionBroker(options,createEngine,limits={}) {
     if(!dedicated&&!connected(hostBrowser()))hostSession=await defaultEngine.prepare(args,{browserOnly:true});
     const browser=dedicated?null:hostBrowser();
     if(!dedicated&&!connected(browser))throw sessionFailure('Browser non disponibile; aprire una nuova sessione.');
-    const id=randomUUID();
+    // Repeated in every call: eight hex digits, unique among the live sessions.
+    let id;do{id=randomUUID().slice(0,8);}while(sessions.has(id));
     const record={id,target:`cortex:${id}`,browser,context:null,page:null,closed:false,
       projectPath,projectKey:boundProjectKey,lastUsed:now(),rejectedPages:new WeakSet(),pendingPageClosures:new Set(),busy:true,disposing:null};
     record.engine=createEngine({...engineOptions,

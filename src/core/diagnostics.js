@@ -1,8 +1,8 @@
 /* global performance, document, navigator, innerWidth, innerHeight, NodeFilter, getComputedStyle */
 // Only fixed categories and numeric metadata cross the event boundary.
 export function pageHistory() {
-  const recent=[],counts={};
-  let sequence=0;
+  const recent=[],counts={},failed=[],checking=new Set();
+  let sequence=0,failures=0,resources=0;
   return {
     get sequence(){return sequence;},
     recentIssue(since) {
@@ -12,11 +12,25 @@ export function pageHistory() {
       return issue?.status??issue?.kind;
     },
     // Cumulative, so that eviction of recent events cannot hide an error.
-    issues(before={}) {
-      return Object.entries(counts).map(([kind,total])=>[kind,total-(before[kind]??0)]).filter(([,total])=>total>0);
+    issues(since) {
+      return Object.entries(counts).map(([kind,total])=>[kind,total-(since?.counts[kind]??0)]).filter(([,total])=>total>0);
     },
-    counts:()=>({...counts}),
-    add(kind,status,counted=true) {
+    // A point in time for issues and requests; without it, the whole page life.
+    mark:()=>({counts:{...counts},sequence,failures,resources}),
+    checked:()=>Promise.all([...checking]),
+    requests(since) {
+      const lines=failed.filter(entry=>entry.seq>(since?.sequence??0)).map(entry=>entry.line);
+      return {lines,omitted:failures-(since?.failures??0)-lines.length};
+    },
+    // Console lines written by the browser for a failed request, not by the page.
+    resourceLine(){resources++;},
+    resourceLines:since=>resources-(since?.resources??0),
+    add(kind,status,counted=true,request) {
+      if(counted&&request){const head=status??'failed',entry={seq:sequence+1,line:`${head} ${request.short}`};
+        failed.push(entry);failures++;if(failed.length>200)failed.shift();
+        // The whole address only once it has been checked against its own page.
+        if(checking.size<50){const task=request.checked().then(safe=>{if(safe)entry.line=`${head} ${safe}`;}).catch(()=>{}).finally(()=>checking.delete(task));checking.add(task);}
+      }
       if(counted&&!['navigation','warning'].includes(kind)){const key=status?`${kind} ${status}`:kind;counts[key]=(counts[key]??0)+1;}
       recent.push({seq:++sequence,at:performance.now(),kind,...(status?{status}:{})});
       if(recent.length>20)recent.shift();

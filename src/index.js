@@ -8,8 +8,15 @@ import { createBudget } from './extended/store.js';
 import { performance } from 'node:perf_hooks';
 import { preflight } from './config/preflight.js';
 import { validateCortexArguments } from './core/cortex-utils.js';
+import { parseSteps } from './core/step-text.js';
 
 function failure(kind,message) {const error=fail(message);error.name=kind;return result({ok:false,error:errorInfo(error)},true);}
+// Hosts see what call() accepts; the engine validates the steps once parsed.
+function published(definitions) {
+  const copy=structuredClone(definitions),steps=copy.find(definition=>definition.name==='cortex_run')?.inputSchema.properties.steps;
+  if(steps)steps.items={anyOf:[{type:'string',minLength:1},steps.items]};
+  return copy;
+}
 export function createCortexRuntime({projectPath,config,policy,env,browserProvider,sessionLimits,idleTimeoutMs=600000,maxPending=64}={}) {
   if(!Number.isInteger(maxPending)||maxPending<1||!Number.isFinite(idleTimeoutMs)||idleTimeoutMs<0)throw fail('Limiti runtime non validi.');
   const provider=browserProvider??createPlaywrightProvider();
@@ -79,7 +86,7 @@ export function createCortexRuntime({projectPath,config,policy,env,browserProvid
     finally {entry.signal?.removeEventListener('abort',forward);}
   }
   return {
-    definitions:structuredClone(broker.definitions),
+    definitions:published(broker.definitions),
     warm(){if(state==='accepting')provider.warm?.();},
     call(name,args={},options={}) {
       const immediate=response=>Promise.resolve(adapt(name,response));
@@ -87,8 +94,12 @@ export function createCortexRuntime({projectPath,config,policy,env,browserProvid
       if(!broker.has(name))return immediate(failure('UnknownTool','Tool Cortex non supportato.'));
       if(options.signal?.aborted)return immediate(failure('AbortError','Operazione annullata prima dell’esecuzione.'));
       if(pending.length>=maxPending)return immediate(failure('QueueFull','Coda Cortex piena; attendere il completamento delle richieste.'));
-      clearIdle();
       let snapshot;try{snapshot=structuredClone(args);if(projectPath!==undefined&&snapshot&&typeof snapshot==='object'&&!Array.isArray(snapshot)&&!Object.hasOwn(snapshot,'project_path'))snapshot.project_path=projectPath;}catch{return immediate(failure('Error','Argomenti non validi.'));}
+      if(name==='cortex_run'&&Array.isArray(snapshot?.steps)) {
+        try {snapshot.steps=parseSteps(snapshot.steps);}
+        catch(error) {return immediate(result({ok:false,phase:'validation',completed:0,failedAt:error.cortexFailedAt,error:errorInfo(error)},true));}
+      }
+      clearIdle();
       return new Promise(resolveCall=>{
         const entry={name,args:snapshot,lane:typeof snapshot?.sessionId==='string'?snapshot.sessionId:'',signal:options.signal,resolve:response=>resolveCall(adapt(name,response)),controller:new AbortController(),queuedAt:performance.now()};
         entry.cancel=()=>{

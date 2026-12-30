@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createCortexRuntime } from '../index.js';
+import { renderText } from './text.js';
 // The catalogue is paid by the model in every session, while the runtime always
 // validates the complete schemas and explains what is wrong. Publish structure,
 // enums and numeric ranges once, without defaults and repeated descriptions.
@@ -23,9 +24,10 @@ export function compactCatalog(definitions) {
     if(definition.name!=='cortex_open')delete properties.sessionId?.description;
     // In each an omitted limit means every element, not the default of the reads.
     if(definition.name==='cortex_run') {
-      delete properties.steps.items.properties.limit.default;
-      properties.steps.items.properties.fields={type:'array',items:{type:'object',description:'Come fields di cortex_peek.'}};
-      properties.steps.items.properties.steps.items={type:'object',description:'Come steps, senza each e navigazioni.'};
+      const step=properties.steps.items.anyOf[1].properties;
+      delete step.limit.default;
+      step.fields={type:'array',items:{type:'object',description:'Come fields di cortex_peek.'}};
+      step.steps.items={type:'object',description:'Come steps, senza each e navigazioni.'};
     }
     if(definition.outputSchema)tool.outputSchema={type:'object',required:definition.outputSchema.required,properties:{ok:{type:'boolean'},data:{type:'object'}}};
     return tool;
@@ -34,12 +36,15 @@ export function compactCatalog(definitions) {
 export function createCortexMcpServer({runtime=createCortexRuntime()}={}) {
   const server=new Server({name:'cortex',version:'0.2.0-dev.1'},{
     capabilities:{tools:{}},
-    instructions:'Usa cortex_open con newSession=true e conserva sessionId. Individua soltanto i selettori necessari. Quando sono verificati, raggruppa azioni, assert ed extract nello stesso cortex_run: le letture dei risultati possono stare nel batch, senza peek aggiuntivi. Usa ref correnti o CSS verificati e attendi condizioni esplicite tra navigazioni/AJAX. Se presenti nel catalogo: observe per pixel fedeli, inspect per layout, capture prima delle azioni. JavaScript/DevTools solo con capability host. Chiudi la tua sessione con cortex_debug(closeSession=true). Dopo timeout consulta operationId/stato, nessun replay automatico.'
+    instructions:'Usa cortex_open con newSession=true e conserva sessionId se servono sessioni isolate; altrimenti passa url direttamente a cortex_run, o apri con cortex_open list:true. Individua soltanto i selettori necessari. Quando sono verificati, raggruppa azioni, assert ed extract nello stesso cortex_run: le letture dei risultati possono stare nel batch, senza peek aggiuntivi. Usa ref correnti o CSS verificati e attendi condizioni esplicite tra navigazioni/AJAX. Se presenti nel catalogo: observe per pixel fedeli, inspect per layout, capture prima delle azioni. JavaScript/DevTools solo con capability host. Chiudi la tua sessione con cortex_debug(closeSession=true). Dopo timeout consulta operationId/stato, nessun replay automatico.'
   });
   server.setRequestHandler(ListToolsRequestSchema,async()=>{
     setImmediate(()=>runtime.warm?.());
     return {tools:compactCatalog(runtime.definitions)};
   });
-  server.setRequestHandler(CallToolRequestSchema,async(request,extra)=>runtime.call(request.params.name,request.params.arguments??{},{signal:extra.signal}));
+  server.setRequestHandler(CallToolRequestSchema,async(request,extra)=>{
+    const {name,arguments:args={}}=request.params;
+    return renderText(name,args,await runtime.call(name,args,{signal:extra.signal}));
+  });
   return {server,runtime,async close(){await runtime.close();await server.close();}};
 }

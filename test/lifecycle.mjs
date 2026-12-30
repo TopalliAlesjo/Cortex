@@ -50,6 +50,8 @@ try {
   const idle=createCortexRuntime({config:{origins:[origin],artifacts:temp},idleTimeoutMs:25});
   try {
     const id=body(await idle.call('cortex_open',{url:origin,newSession:true})).sessionId;
+    // A refused text step must not cancel the release already scheduled.
+    assert.equal((await idle.call('cortex_run',{steps:['boh #a']})).structuredContent.phase,'validation');
     await new Promise(resolve=>setTimeout(resolve,250));
     assert.equal((await idle.call('cortex_peek',{sessionId:id})).structuredContent.error.kind,'SessionClosed');
     body(await idle.call('cortex_open',{url:origin,newSession:true}));

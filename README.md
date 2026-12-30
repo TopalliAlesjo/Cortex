@@ -6,7 +6,7 @@ Browser automation for AI agents: **targeted reads and batched actions**, using 
 
 Cortex cuts unnecessary context and round trips between the agent and the browser: open a page, read only the controls or data you need, then run several actions and checks in one call. The default profile exposes four tools.
 
-**On unfamiliar pages: 73-79% fewer tokens and 2-9x faster** than Playwright MCP, Playwright CLI, Chrome DevTools MCP and agent-browser, on the same 4 tasks. Numbers, method and limitations are in [Efficiency and comparison](#efficiency-and-comparison).
+**On unfamiliar pages: 60-78% fewer tokens and 1.1-3.6x faster in total** than Playwright MCP, Playwright CLI, Chrome DevTools MCP and agent-browser, on the same 6 tasks. Numbers, method and limitations are in [Efficiency and comparison](#efficiency-and-comparison).
 
 **Status:** preview `0.2.0-dev.1`. Source-available: you may use and modify it, including for work. Reselling it or offering it as a paid service requires a separate agreement. See the [license](LICENSE), which defines the actual terms.
 
@@ -14,9 +14,9 @@ Cortex cuts unnecessary context and round trips between the agent and the browse
 
 | Base tool | Purpose |
 |---|---|
-| `cortex_open` | Opens an allowed URL, without an automatic snapshot. |
+| `cortex_open` | Opens an allowed URL, without an automatic snapshot. `list: true` also lists controls and tables. |
 | `cortex_peek` | Finds controls, reads grids or extracts selected fields, with limits and pagination. |
-| `cortex_run` | Runs actions and assertions in a batch, including on repeated records with `each`. |
+| `cortex_run` | Opens a page if given a `url`, then runs actions, assertions and reads in a batch, including on repeated records with `each`. |
 | `cortex_debug` | Checks the configuration without starting the browser (`preflight`), returns compact diagnostics, saves a screenshot on request and closes isolated sessions. |
 
 Examples: fill in forms, check AJAX flows, read tables, expand repeated sections and verify the result without rereading the whole page each time.
@@ -29,7 +29,7 @@ Examples: fill in forms, check AJAX flows, read tables, expand repeated sections
 | Page | `back`, `forward`, `reload`, `resize`, `close` for popups |
 | Waits | `wait`, `wait_ready` for AJAX, overlays and `aria-busy` |
 | Assertions | `expect_url`, `expect_visible`, `expect_hidden`, `expect_count`, `expect_text`, `expect_value`, `expect_attribute`, `expect_checked`, `expect_no_errors` |
-| Data and groups | `extract`, `each` |
+| Data and groups | `read`, `extract`, `each`, `errors` for failed requests |
 | Batch environment | `dialog`, `mock`, `offline` |
 
 `click` also accepts `download: true` to save a file and `popup: true` to follow a new window. Actions whose labels look sensitive in English or Italian, such as delete, send or pay, are blocked unless you set `allowDestructive: true`. This guards against mistakes; it is not access control. More in [operational improvements](docs/improvements.md).
@@ -141,6 +141,12 @@ Example arguments for `cortex_run`, once the targets have been verified on the p
 }
 ```
 
+Steps can also be text, shorter for the model to write. This opens the page, acts and reads in one call:
+
+```json
+{"url": "https://app.example.com/people", "steps": ["fill label:Name := Mario", "click role:button|Search", "expect #status := Search completed", "read #results tbody", "errors"]}
+```
+
 A batch allows up to 25 steps and 200 atomic operations, with a 60-second budget. It is not a transaction: effects already produced remain even if a later step fails. After a timeout or cancellation, check the state before retrying. `operationId` detects duplicates within the same session, up to the ledger limits; it does not guarantee that the remote application runs an operation only once.
 
 ## Testing and troubleshooting
@@ -170,22 +176,42 @@ Tool descriptions and error messages are currently in Italian.
 
 Cortex relies on selective reads, no automatic snapshot on open, a four-tool base catalog and batches of actions and assertions. In suitable flows this reduces the data returned and the number of MCP calls.
 
-### Comparison of December 22, 2026
+### Comparison of December 30, 2026
 
-The same 4 tasks with 5 tools: fill in a form, find a row in a table, extract 50 rows and track down a 500 error. Totals for the 4 tasks:
+The same 6 tasks with 5 tools. Each cell is time in milliseconds / estimated tokens, median of 5 runs; retries are included.
 
-| Tool | Unfamiliar page: tokens | Time | Ready-made script: tokens | Time | Upfront cost: tokens |
+Unfamiliar page: the tool looks at the page first, then acts.
+
+| Task | **Cortex** | agent-browser | Chrome DevTools MCP | Playwright MCP | Playwright CLI |
 |---|---:|---:|---:|---:|---:|
-| **Cortex** | **4,128** | **1.3 s** | 2,585 | **1.2 s** | **1,664** (2,525 diagnostic) |
-| Chrome DevTools MCP | 15,202 | 2.5 s | 1,571 | 1.9 s | 7,897 |
-| Playwright MCP | 17,040 | 4.8 s | 1,737 | 3.3 s | 4,056 |
-| Playwright CLI | 17,192 | 11.5 s | **1,196** | 4.6 s | 4,277 |
-| agent-browser | 20,069 | 3.6 s | 1,936 | 1.4 s | 4,670 |
+| Fill in a form | **171 / 175** | 480 / 318 | 344 / 685 | 1,277 / 848 | 1,659 / 674 |
+| Find a table row and open it | **160 / 130** | 264 / 180 | 460 / 360 | 1,287 / 488 | 1,662 / 417 |
+| Extract 50 rows | **26 / 1,294** | 40 / 3,851 | 134 / 3,303 | 35 / 4,887 | 267 / 4,853 |
+| Track down a 500 error | **256 / 99** | 307 / 236 | 441 / 590 | 1,341 / 665 | 1,707 / 467 |
+| Change a setting that saves asynchronously, reload, check | **1,051 / 203** | 1,131 / 386 | 1,182 / 1,575 | 1,966 / 1,424 | 2,761 / 1,008 |
+| Same, with the first save failing | **1,819 / 274** | 1,915 / 479 | 2,128 / 1,942 | 3,594 / 1,716 | 4,542 / 1,138 |
+| **Total** | **3,483 / 2,175** | 4,137 / 5,450 | 4,689 / 8,455 | 9,500 / 10,028 | 12,598 / 8,557 |
 
-- **Unfamiliar page:** Cortex is the fastest and uses the fewest tokens. Most of the savings come from tables; for the form and the 500 error, agent-browser uses fewer.
-- **Ready-made script:** Cortex is the fastest, but the script alone uses more tokens than the others. Including the upfront cost, its total is the lowest for these 4 tasks: 5,110 with the diagnostic profile, against 5,473 for the runner-up.
+Ready-made script: the steps are already known.
 
-Limitations: 120 trials in total, median of 3 repetitions, the same Windows computer, local pages with made-up data, steps written by hand by the author, and estimated tokens. Results may differ with a real AI agent. The comparison's scripts and raw data are not included in the repository; `test/benchmark.mjs` and `test/benchmark-actions.mjs` measure only Cortex.
+| Task | **Cortex** | agent-browser | Chrome DevTools MCP | Playwright MCP | Playwright CLI |
+|---|---:|---:|---:|---:|---:|
+| Fill in a form | **160 / 110** | 330 / 161 | 333 / 333 | 776 / 382 | 909 / 178 |
+| Find a table row and open it | **158 / 66** | 250 / 98 | 353 / 234 | 742 / 249 | 888 / 118 |
+| Extract 50 rows | **27 / 1,263** | 36 / 1,282 | 228 / 1,379 | 526 / 1,377 | 672 / 1,285 |
+| Track down a 500 error | **252 / 63** | 354 / 158 | 436 / 346 | 841 / 324 | 978 / 136 |
+| Change a setting that saves asynchronously, reload, check | **1,002 / 101** | 1,009 / 160 | 1,164 / 450 | 1,941 / 364 | 2,091 / 176 |
+| Same, with the first save failing | **1,997 / 197** | 2,017 / 311 | 2,336 / 930 | 3,900 / 733 | 4,169 / 349 |
+| **Total** | **3,596 / 1,800** | 3,996 / 2,170 | 4,850 / 3,672 | 8,726 / 3,429 | 9,707 / 2,242 |
+
+- **Success:** a trial counts only if an independent check confirms it, on the test server or against the page's data. All 300 trials passed, 60 per tool.
+- **Speed:** Cortex is first in every row, but with a ready-made script the two asynchronous saves are practically a tie with agent-browser. Most of the gap with Playwright MCP and CLI is time they wait after the page is already done.
+- **Tokens:** Cortex uses the fewest in every row. With a ready-made script the 50 rows are practically a tie with agent-browser and Playwright CLI.
+- **Tool definitions, loaded once:** Cortex 1,671 tokens, Playwright MCP 4,705, Chrome DevTools MCP 8,201. The two command-line tools have no MCP catalog.
+
+Limitations: one Mac, headless Chrome for Testing 161, local pages with made-up data, steps written by hand by the author, no AI model. Results may differ with a real AI agent. Versions: agent-browser 0.45.1, Chrome DevTools MCP 1.17.0, Playwright MCP 0.0.88, Playwright CLI 0.1.27. The comparison's scripts and raw data are not included in the repository; `test/benchmark.mjs` and `test/benchmark-actions.mjs` measure only Cortex.
+
+The previous comparison (December 22, 2026, an older version of Cortex, a Windows computer, only the first 4 tasks) is not comparable with this one: on an unfamiliar page the totals were 1.3 s for Cortex, 2.5 s for Chrome DevTools MCP, 3.6 s for agent-browser, 4.8 s for Playwright MCP and 11.5 s for Playwright CLI.
 
 Cortex uses Chromium, local stdio and isolated sessions that run in parallel; calls without a `sessionId` share a single queue. It does not support attaching to your personal browser, Firefox/WebKit, or a remote multi-user MCP service.
 
@@ -193,6 +219,7 @@ Cortex uses Chromium, local stdio and isolated sessions that run in parallel; ca
 
 - [Configuration](docs/configuration.md) and [embedding API](docs/embedding.md).
 - [Operational improvements](docs/improvements.md): operations, diagnostics and waits in detail.
+- [How it works](docs/foundations.md): the path of a call, from MCP to the page, with measurements.
 - [Security](docs/security.md), [compatibility](docs/compatibility.md) and [roadmap](docs/evolution.md).
 - [License explained](docs/licensing.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 

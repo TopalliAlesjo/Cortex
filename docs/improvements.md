@@ -20,6 +20,27 @@
 
 - In nested tables, the innermost row containing the text applies. An outer layout row does not make the buttons of other records usable.
 
+### Text steps, opening and compact answers
+
+`steps` accepts text in place of objects, also mixed in the same batch: `op target := value`. The first ` := ` separates the value, which stays literal. `click a @row Mario Rossi` equals `withinRow`. Use objects for `each`, `extract` with `fields`, `mock` and every option that text does not cover.
+
+| Text | Object |
+|---|---|
+| `fill label:Name := Anna` | `{"op":"fill","target":"label:Name","value":"Anna"}` |
+| `expect #status := Saved` | `{"op":"expect_text","target":"#status","value":"Saved"}` |
+| `expect_count tr := 3` | `{"op":"expect_count","target":"tr","count":3}` |
+| `expect_attribute #a := data-x=1` | `{"op":"expect_attribute","target":"#a","name":"data-x","value":"1"}` |
+
+- `cortex_run` with `url` opens the page and then runs the steps in one call. After a redirect the answer reports the final `url`; if the server answers with an error, `status`, also when a step fails.
+- `cortex_open` with `list:true` opens and lists controls and tables, one line each; `query` filters the list. `cortex_peek` with `mode:"list"` does the same on the current page.
+- `read` waits for at least one visible match in the whole document and returns its visible text. Tables become one line per row, with cells separated by tabs. It reads at most 100 elements by default and 2000 characters each: `nextOffset` and `truncated` report the rest. It never returns field values.
+- `errors` waits for the pending requests, images and scripts included for up to 3 seconds, and for 100 ms without activity unless an assertion that was false at first has confirmed the last action. Then it lists the failed ones as status, method and path (never the query string), grouped when equal, with page and console errors. `errors all` covers the whole life of the page. Called on its own it starts from the last list, so it includes what failed between two calls; after an action of the same batch, requests that failed before it are only counted. Unlike `expect_no_errors`, it does not stop the batch.
+- Answers whose body the page never reads, for example `if((await fetch(url)).ok)`, do not hold anything back: Cortex asks the page which bodies it is reading. One being read is awaited to its end, however slow, even if the page shows something in the meantime.
+- After an opening or an action, the first read waits up to 50 ms for a first change, unless an assertion has already seen it or the browser reports that the page has nothing to do soon: within 14 ms (about one frame) after an opening, 30 ms after an action. To wait for a specific result use `expect`.
+- If the reads fill the budget before the last step, the batch stops without an error and `remainingSteps` says how many steps were not run. An `each` stopped between two elements is in `partialStep`: if it only reads, repeat it with `offset` set to its `nextOffset`. If it also acts, `done` says how many elements are finished: check which ones remain, since the actions may have changed the list.
+- With `url`, the `mock` and `dialog` steps at the start of the batch already apply to the opening. `offline` applies after it.
+- Over MCP, these lists and batches made only of text steps answer in plain text: `N lines` before a result counts the lines that come from the page. Failures always return the full JSON. `runtime.call` always returns `structuredContent`.
+
 ### Debug and test operations
 
 These are cortex_run steps: no new tools, so a complete flow stays in a single call.
@@ -40,7 +61,7 @@ These are cortex_run steps: no new tools, so a complete flow stays in a single c
 
 A click on a link with `target=_blank` continues in the new tab even without `popup:true`; `close` returns to the previous one. For windows opened by scripts specify `popup:true`; if it is missing, the error reports `newPage:true` and the page address, from which the next call continues.
 
-`frame` accepts nested iframes separated by `>>>`, for example `#outer >>> #inner`. `text/event-stream` responses do not block network waits.
+`frame` accepts nested iframes separated by `>>>`, for example `#outer >>> #inner`. `text/event-stream` responses do not block network waits. Neither do responses whose body the page never reads.
 
 Dialog answers, mocks and offline apply only to the batch that declares them and are removed at the end, even on error.
 
@@ -65,7 +86,7 @@ Dialog answers, mocks and offline apply only to the batch that declares them and
 - In each, the element identity check uses a single browser call: 10 clicks go from about 500 to 130 ms.
 - wait_ready without quietMs waits for 100 ms of quiet, or 50 ms if fetch/XHR traffic has already occurred since the last action. If the page starts chained requests after a longer pause, specify quietMs or an explicit condition.
 - The browser library is loaded after the catalog is read, before the first open. No browser is started in advance.
-- Visible text containing "Cookie:" or "Authorization:" stays readable: only values shaped like credentials are redacted. In logs the end-of-line rule still applies.
+- Visible text containing "Cookie:" or "Authorization:" stays readable: only values shaped like credentials are redacted. In logs the end-of-line rule still applies. A credential typed by Cortex stays hidden everywhere while its field is on the page, and always in the addresses of failed requests. Once the field is gone, page text does not hide a word of up to 10 letters or a number of up to 7 digits: "demo" or "1234" would also erase unrelated data.
 
 ## Captures and operation log
 
