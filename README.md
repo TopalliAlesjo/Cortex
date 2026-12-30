@@ -1,6 +1,6 @@
 # Cortex Browser MCP
 
-**English** | [Italiano](README.it.md)
+[![Leggi in italiano](https://img.shields.io/badge/Leggi_in-italiano-2f6fed?style=for-the-badge)](README.it.md)
 
 Browser automation for AI agents: **targeted reads and batched actions**, using Chromium through Playwright and the MCP protocol over stdio.
 
